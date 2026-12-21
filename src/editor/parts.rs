@@ -173,7 +173,9 @@ impl Widget for Press {
                 button: PointerButton::Primary,
                 position,
             } => {
-                if cx.rect().contains(*position) {
+                // The press that closes a menu is not one of this button, so its release
+                // does not open the menu again.
+                if cx.is_pressed() && cx.rect().contains(*position) {
                     (self.action)(cx);
                 }
             }
@@ -330,4 +332,41 @@ pub fn button(
         },
         action,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astra::ui::{InputEvent, Ui};
+    use astra::widgets::{Dropdown, MenuEntry};
+    use std::time::Duration;
+
+    #[test]
+    fn a_second_click_closes_the_menu() {
+        let open = astra::reactive::signal(false);
+        let press = Press::new(
+            "Menu",
+            Size::new(80., 24.),
+            |_, _| {},
+            move |cx| {
+                Dropdown::new(vec![MenuEntry::item("One", None, |_| {})])
+                    .open_signal(open)
+                    .open(cx);
+            },
+        );
+        let mut ui = Ui::new(astra::text::FontSystem::new(), press);
+        ui.set_size(Size::new(400., 300.));
+        ui.frame(Duration::ZERO);
+        ui.handle_input(InputEvent::PointerMove(Point::new(10., 10.)));
+        for expected in [true, false, true, false] {
+            for pressed in [true, false] {
+                ui.handle_input(InputEvent::PointerButton {
+                    button: PointerButton::Primary,
+                    pressed,
+                });
+                ui.frame(Duration::ZERO);
+            }
+            assert_eq!(open.get(), expected);
+        }
+    }
 }
