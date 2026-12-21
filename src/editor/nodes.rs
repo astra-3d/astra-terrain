@@ -499,7 +499,7 @@ pub fn options(node: &str, setting: &str) -> &'static [&'static str] {
         (_, "Curvature Type") => &features::CURVATURES,
         (_, "Local Metric") => &features::METRICS,
         ("BiomeMask", _) => &biomes::BIOMES,
-        ("ExportInstances", _) => &["Y up (Unity, Godot)", "Z up (Unreal, Blender)"],
+        (_, "Engine") => &files::ENGINES,
         ("FlattenSite", _) => &["average height", "lowest height", "highest height"],
         ("RegionBlend", _) => &["add to the background", "replace the background"],
         ("MorphologicalOperators", _) => &features::MORPHOLOGY,

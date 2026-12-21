@@ -42,7 +42,7 @@ Export|ExportAsset|h:elevation,t:texture,t:normal map details,h:mask||b:Add Proj
 Export|ExportCloud|c:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportCloudToPly|c:cloud,v:point_data1,v:point_data2,v:point_data3||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin
 Export|ExportHeightmap|h:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Force Export Shape,e:File Format
-Export|ExportInstances|c:cloud,h:elevation||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Up Axis,b:Random Rotation,s:Seed
+Export|ExportInstances|c:cloud,h:elevation||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Engine,b:Random Rotation,s:Seed
 Export|ExportNormalMap|h:input||b:16bit,b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportPath|p:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportPointsToPly|v:point_data1,v:point_data2,v:point_data3,v:x,v:y,v:z||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin

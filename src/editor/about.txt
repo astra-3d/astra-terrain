@@ -42,7 +42,7 @@ ExportAsset|Writes the terrain as a 3D model with its texture, in metres or in a
 ExportCloud|Writes the points of a cloud to a CSV file.
 ExportCloudToPly|Writes the points of a cloud to a PLY file.
 ExportHeightmap|Writes a heightmap as a picture or as raw numbers.
-ExportInstances|Writes where each object stands to a CSV file, in metres, with its turn in degrees and its size. For game engines.
+ExportInstances|Writes where each object stands to a CSV file, with its turn in degrees and its size. The axes and units are those of the chosen engine.
 ExportNormalMap|Writes the normal map of a heightmap as a picture.
 ExportPath|Writes the points of a path to a CSV file.
 ExportPointsToPly|Writes points given as lists of numbers, with up to three values each, to a PLY file.

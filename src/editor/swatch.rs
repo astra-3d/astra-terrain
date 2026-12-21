@@ -120,7 +120,7 @@ pub fn sign(spec: &Spec) -> Option<(Icon, &'static str)> {
         "ExportCloudToPly" | "ExportPointsToPly" => (icons::CLOUD, "PLY"),
         "ExportHeightmap" => (icons::PEAK, "PNG RAW"),
         "ImportHeightmap" => (icons::PEAK, "PNG"),
-        "ExportInstances" => (icons::CLOUD, "CSV METRES"),
+        "ExportInstances" => (icons::CLOUD, "CSV OBJECTS"),
         "ExportNormalMap" => (icons::NORMALS, "PNG"),
         "ExportPath" | "PathFromCsv" => (icons::CURVE, "CSV"),
         "ExportTexture" | "ImportTexture" => (icons::PALETTE, "PNG"),

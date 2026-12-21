@@ -8,6 +8,21 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+/// The programs whose axes and units files can follow.
+pub const ENGINES: [&str; 4] = ["Unity", "Unreal (centimetres)", "Godot", "Blender"];
+/// A place in the unit square and a height in metres, in the axes and units of an engine.
+/// The first row of a map is its north. Unity and Blender count towards it, Unreal and
+/// Godot away from it.
+pub fn placed(engine: usize, [x, y]: [f64; 2], up: f64, edge: f64) -> [f64; 3] {
+    let (east, south, north) = (x * edge, y * edge, (1. - y) * edge);
+    match engine {
+        0 => [east, up, north],
+        1 => [east * 100., south * 100., up * 100.],
+        2 => [east, up, south],
+        _ => [east, north, up],
+    }
+}
+
 pub fn import(node: &Node<'_>) -> Option<Out> {
     let n = node.n;
     match node.spec.name {
@@ -312,21 +327,16 @@ fn tiles(node: &Node<'_>, h: &Field, target: &Path) -> Result<PathBuf, String> {
     Ok(last)
 }
 
-/// Where objects stand in the world, in the same places as in [`asset`]'s model.
+/// Where objects stand in the world.
 fn instances(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, String> {
     let points = (node.cloud("cloud")).ok_or("ExportInstances: nothing is connected to cloud.")?;
-    let (edge, high) = (world.metres() as f32, world.height as f32);
     let ground = node.sampler("elevation", 0.);
-    let (flat, turned) = (node.pick("Up Axis") == 1, node.on("Random Rotation"));
+    let (engine, turned) = (node.pick("Engine"), node.on("Random Rotation"));
     let mut text = String::from("x,y,z,yaw,scale\n");
     for (i, &[x, y, size]) in points.iter().enumerate() {
-        let up = ground(x, y) * high;
-        // The first row lies at the back: far along y, or before the origin of z.
-        let [a, b, c] = if flat {
-            [x * edge, (1. - y) * edge, up]
-        } else {
-            [x * edge, up, y * edge]
-        };
+        let up = f64::from(ground(x, y)) * world.height;
+        let place = [f64::from(x), f64::from(y)];
+        let [a, b, c] = placed(engine, place, up, world.metres());
         let [turn]: [f32; 1] = random(i as i32, 5, node.seed());
         let turn = if turned { turn * 360. } else { 0. };
         let _ = writeln!(text, "{a:.3},{b:.3},{c:.3},{turn:.1},{size:.3}");
@@ -589,7 +599,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn objects_stand_on_the_ground_in_metres() {
+    fn objects_stand_where_each_engine_expects_them() {
         use super::super::super::field::Value;
         use super::super::super::library::{find, specs};
         use super::super::super::nodes::Setting;
@@ -598,14 +608,14 @@ mod tests {
             size: 2.,
             height: 500.,
         };
-        let line = |axis: usize| {
-            let name = format!("astra-objects-{}-{axis}.csv", std::process::id());
+        let line = |engine: usize| {
+            let name = format!("astra-objects-{}-{engine}.csv", std::process::id());
             let file = std::env::temp_dir().join(name);
             let settings: Vec<_> = (spec.settings.iter())
                 .map(|&(_, name)| {
                     let value = match name {
                         "File" => Setting::Text(file.display().to_string()),
-                        "Up Axis" => Setting::Choice(axis),
+                        "Engine" => Setting::Choice(engine),
                         "Seed" => Setting::Number(0.),
                         _ => Setting::Flag(false),
                     };
@@ -619,8 +629,10 @@ mod tests {
             std::fs::remove_file(path).unwrap();
             text.lines().nth(1).unwrap().to_owned()
         };
-        assert_eq!(line(0), "500.000,250.000,200.000,0.0,0.700");
-        assert_eq!(line(1), "500.000,1800.000,250.000,0.0,0.700");
+        assert_eq!(line(0), "500.000,250.000,1800.000,0.0,0.700");
+        assert_eq!(line(1), "50000.000,20000.000,25000.000,0.0,0.700");
+        assert_eq!(line(2), "500.000,250.000,200.000,0.0,0.700");
+        assert_eq!(line(3), "500.000,1800.000,250.000,0.0,0.700");
     }
 
     #[test]
