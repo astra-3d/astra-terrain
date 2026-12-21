@@ -17,6 +17,7 @@ mod noise;
 mod overlay;
 mod parts;
 mod properties;
+mod swatch;
 mod thumb;
 mod viewer;
 mod welcome;
@@ -31,7 +32,9 @@ use design::{COMPACT, GAP, ROOMY, STATUS, WIDE};
 use document::Document;
 use eval::{Job, Worker};
 use parts::{Grip, Press};
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use viewer::Options;
 
@@ -56,6 +59,27 @@ struct Panels {
     hand: Signal<bool>,
     /// The window is too small for the wide sizes.
     compact: Signal<bool>,
+}
+
+impl Panels {
+    /// All open, with the sizes of the design until the window says otherwise.
+    fn new() -> Self {
+        Self {
+            library: signal(WIDE.library),
+            details: signal(WIDE.details),
+            viewport: signal(492.),
+            library_open: signal(true),
+            details_open: signal(true),
+            viewport_open: signal(true),
+            graph_open: signal(true),
+            preview_open: signal(false),
+            layers_open: signal(true),
+            lighting_open: signal(false),
+            query: signal(String::new()),
+            hand: signal(false),
+            compact: signal(false),
+        }
+    }
 }
 
 /// The areas of the window.
@@ -179,6 +203,7 @@ impl Widget for Window {
                     a.graph.y() - GAP / 2. + 3.,
                 ),
             ),
+            r,
             r,
         ];
         for (i, spot) in spots.into_iter().enumerate() {
@@ -330,21 +355,7 @@ fn save_to(cx: &mut EventCx<'_>, document: Document, path: &Path) {
 pub fn root(patient: bool) -> Element {
     let document = Document::new();
     let options = Options::new();
-    let panels = Panels {
-        library: signal(WIDE.library),
-        details: signal(WIDE.details),
-        viewport: signal(492.),
-        library_open: signal(true),
-        details_open: signal(true),
-        viewport_open: signal(true),
-        graph_open: signal(true),
-        preview_open: signal(false),
-        layers_open: signal(true),
-        lighting_open: signal(false),
-        query: signal(String::new()),
-        hand: signal(false),
-        compact: signal(false),
-    };
+    let panels = Panels::new();
     let window = Window {
         document,
         panels,
@@ -356,15 +367,21 @@ pub fn root(patient: bool) -> Element {
         fitted: Size::ZERO,
         height: 0.,
     };
-    let carried = signal(None);
-    let sized = move |build: fn(Document, Panels, browser::Carried, design::Sizes) -> Element| {
+    let shared = browser::Shared {
+        carried: signal(None),
+        peek: signal(None),
+        swatches: Rc::new(RefCell::new(swatch::Swatches::new(patient))),
+    };
+    let (carried, peek) = (shared.carried, shared.peek);
+    let sized = move |build: fn(Document, Panels, &browser::Shared, design::Sizes) -> Element| {
+        let shared = shared.clone();
         Dynamic::new(
             move || panels.compact.get(),
             move |&small| {
                 build(
                     document,
                     panels,
-                    carried,
+                    &shared,
                     if small { COMPACT } else { WIDE },
                 )
             },
@@ -382,6 +399,7 @@ pub fn root(patient: bool) -> Element {
         Grip::new(Axis::Horizontal, panels.library, true, (180., 480.)).into(),
         Grip::new(Axis::Horizontal, panels.details, false, (280., 640.)).into(),
         Grip::new(Axis::Vertical, panels.viewport, true, (60., 4000.)).into(),
+        browser::card(peek),
         browser::ghost(carried),
     ])
 }
@@ -493,21 +511,7 @@ mod tests {
     /// The panels stand where the specification has them in a window of 1920 by 1080.
     #[test]
     fn panels_have_the_places_of_the_design() {
-        let panels = Panels {
-            library: signal(248.),
-            details: signal(352.),
-            viewport: signal(492.),
-            library_open: signal(true),
-            details_open: signal(true),
-            viewport_open: signal(true),
-            graph_open: signal(true),
-            preview_open: signal(false),
-            layers_open: signal(true),
-            lighting_open: signal(false),
-            query: signal(String::new()),
-            hand: signal(false),
-            compact: signal(false),
-        };
+        let panels = Panels::new();
         let window = Rect::from_xywh(0., 0., 1920., 1080.);
         let a = Areas::new(window, 30., panels);
         assert_eq!(a.library, Rect::new(0., 80., 248., 1052.));

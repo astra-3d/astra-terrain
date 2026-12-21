@@ -146,6 +146,14 @@ pub enum At {
 pub struct Texts {
     caches: Vec<TextCache>,
 }
+impl Texts {
+    fn at(&mut self, slot: usize) -> &mut TextCache {
+        if self.caches.len() <= slot {
+            self.caches.resize_with(slot + 1, TextCache::default);
+        }
+        &mut self.caches[slot]
+    }
+}
 
 /// Draws with the design's text styles and icons.
 pub struct Pen<'a, 'b> {
@@ -248,6 +256,25 @@ impl<'a, 'b> Pen<'a, 'b> {
     pub fn fit(&mut self, x: f32, y: f32, width: f32, text: &str, face: Face, color: Color) {
         self.write((x, y), width, text, face, color, At::Start);
     }
+    /// Writes `text` in lines of at most `width` from `y` down, or only measures it without
+    /// a colour. Returns its height.
+    pub fn paragraph(
+        &mut self,
+        (x, y): (f32, f32),
+        width: f32,
+        text: &str,
+        face: Face,
+        color: Option<Color>,
+    ) -> f32 {
+        let style = face.style(&self.styles);
+        let cache = self.texts.at(self.next);
+        self.next += 1;
+        let layout = cache.get_wrapped(self.cx.fonts(), text, &style, Some(width));
+        if let Some(color) = color {
+            self.cx.list().text(Point::new(x, y), &layout, color);
+        }
+        layout.size().height
+    }
     fn write(
         &mut self,
         (x, y): (f32, f32),
@@ -258,11 +285,7 @@ impl<'a, 'b> Pen<'a, 'b> {
         at: At,
     ) -> f32 {
         let style = face.style(&self.styles);
-        if self.texts.caches.len() <= self.next {
-            let count = self.next + 1;
-            self.texts.caches.resize_with(count, TextCache::default);
-        }
-        let cache = &mut self.texts.caches[self.next];
+        let cache = self.texts.at(self.next);
         self.next += 1;
         let layout = if width.is_finite() {
             cache.get_elided(self.cx.fonts(), text, &style, width.max(0.))
