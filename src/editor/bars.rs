@@ -440,7 +440,9 @@ pub fn status_bar(document: Document) -> Element {
 
         let done = document.progress.get();
         let busy = done < 1.;
-        let failed = document.results.with(|all| all.values().any(|c| c.failed));
+        let text = document.status.get();
+        let failed = document.results.with(|all| all.values().any(|c| c.failed))
+            || !text.is_empty() && document.trouble.with(|t| *t == text);
         let window = pen.styles.palette.anchors.background;
         if busy {
             pen.icon(icons::COMPUTE, at(16.), y, 14., t.accent_text);
@@ -456,7 +458,6 @@ pub fn status_bar(document: Document) -> Element {
         let legend = if small { 478. } else { 738. };
         // A message that is longer than its place takes that of the progress bar, unless the
         // bar has something to tell.
-        let text = document.status.get();
         let long = text.chars().count() > 30;
         let room = if long && !busy { legend - 48. } else { 172. };
         pen.fit(at(32.), y, room, &text, Face::Small, ink);

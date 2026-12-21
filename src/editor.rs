@@ -134,6 +134,8 @@ struct Window {
     panels: Panels,
     worker: Worker,
     sent: Option<Job>,
+    /// The settings may have changed since the history looked.
+    changed: bool,
     /// The number of the last job, and when it was sent, until its results are here.
     waiting: Option<(u64, std::time::Instant)>,
     /// Wait for results instead of showing the interface without them, for screenshots.
@@ -216,6 +218,7 @@ impl Widget for Window {
         if self.sent.as_ref() != Some(&job) {
             let serial = self.worker.send(job.clone());
             self.sent = Some(job);
+            self.changed = true;
             self.waiting = Some((serial, std::time::Instant::now()));
         }
         if self.waiting.is_some() {
@@ -239,6 +242,9 @@ impl Widget for Window {
         let Event::AnimationFrame { .. } = event else {
             return Propagation::Continue;
         };
+        if std::mem::take(&mut self.changed) {
+            self.document.note_settings(std::time::Instant::now());
+        }
         if std::mem::take(&mut self.greet) {
             welcome::open(cx, self.document);
         }
@@ -262,12 +268,15 @@ impl Widget for Window {
                 document.progress.set(1.);
                 document.busy.set_if_changed(None);
                 let count = document.graph.get_untracked().nodes().len();
-                document.status.set(if notes.is_empty() {
+                if notes.is_empty() {
                     let took = since.elapsed().as_secs_f32();
-                    format!("Computed {count} nodes in {took:.2} s")
+                    let text = format!("Computed {count} nodes in {took:.2} s");
+                    document.status.set(text);
+                } else if update.notes.iter().any(Result::is_err) {
+                    document.fail(notes.join("   "));
                 } else {
-                    notes.join("   ")
-                });
+                    document.status.set(notes.join("   "));
+                }
                 break;
             }
         }
@@ -362,6 +371,7 @@ pub fn root(patient: bool) -> Element {
         panels,
         worker: Worker::start(),
         sent: None,
+        changed: false,
         waiting: None,
         patient,
         greet: !patient && welcome::wanted(),

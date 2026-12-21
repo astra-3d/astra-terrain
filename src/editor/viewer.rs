@@ -10,7 +10,7 @@ use astra::render::{
 };
 use astra::ui::{Element, Event, EventCx, Propagation};
 use astra::viewport::Viewport;
-use astra::{CursorIcon, Key, NamedKey, Point, PointerButton, Rect, ScrollDelta, Vec2};
+use astra::{CursorIcon, Key, NamedKey, Point, PointerButton, Rect, Vec2};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,8 +45,59 @@ impl Eye {
         self.yaw = (self.yaw + yaw).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch + pitch).clamp(0.02, 1.57);
     }
-    fn zoom(&mut self, steps: f32) {
-        self.distance = (self.distance * 0.88f32.powf(steps)).clamp(0.4, 20.);
+    /// Closer to `to` or away from the target, for positive and negative steps.
+    fn zoom(&mut self, steps: f32, to: Option<[f32; 3]>) {
+        let before = self.distance;
+        self.distance = (before * 0.88f32.powf(steps)).clamp(0.04, 20.);
+        // What is under the pointer stays there, as everything shrinks towards it.
+        if let Some(to) = to.filter(|_| steps > 0.) {
+            let share = self.distance / before;
+            for i in 0..3 {
+                self.target[i] = to[i] + (self.target[i] - to[i]) * share;
+            }
+        }
+    }
+    /// The place on the ground under a point of the viewer, if there is one.
+    fn ground(
+        self,
+        rect: Rect,
+        at: Point,
+        fov: f32,
+        height: f32,
+        field: &Field,
+    ) -> Option<[f32; 3]> {
+        let [right, up, forward] = self.axes();
+        let half = (fov * 0.5).tan() / (rect.height().max(1.) * 0.5);
+        let off = at - rect.center();
+        let ray: [f32; 3] =
+            std::array::from_fn(|i| forward[i] + (right[i] * off.x - up[i] * off.y) * half);
+        let from: [f32; 3] = std::array::from_fn(|i| self.target[i] - forward[i] * self.distance);
+        let place = |t: f32| -> [f32; 3] { std::array::from_fn(|i| from[i] + ray[i] * t) };
+        let above = |p: [f32; 3]| {
+            let (x, y) = (p[0] * 0.5 + 0.5, p[2] * 0.5 + 0.5);
+            let inside = (0. ..=1.).contains(&x) && (0. ..=1.).contains(&y);
+            inside.then(|| p[1] - field.at(x, y) * height)
+        };
+        // Steps that grow with the distance, then halves of the one that went below.
+        let mut t = 0.005;
+        let mut last = 0.;
+        while t < 30. {
+            if above(place(t)).is_some_and(|v| v <= 0.) {
+                let (mut a, mut b) = (last, t);
+                for _ in 0..12 {
+                    let middle = (a + b) / 2.;
+                    if above(place(middle)).is_some_and(|v| v <= 0.) {
+                        b = middle;
+                    } else {
+                        a = middle;
+                    }
+                }
+                return Some(place(b));
+            }
+            last = t;
+            t += (t * 0.01).max(0.002);
+        }
+        None
     }
     fn pan(&mut self, dx: f32, dy: f32) {
         let [right, up, _] = self.axes();
@@ -162,6 +213,9 @@ struct Scene {
     bumps: Option<Arc<Picture>>,
     path: Option<Arc<Line>>,
     points: Option<Arc<Points>>,
+    /// The shape of the points, if they are objects, and the height of the first kind of
+    /// it as a share of the map.
+    objects: Option<(usize, f32)>,
     /// The flat map, the colours of heights on it and whether it has relief.
     map: Option<(Map, usize, bool)>,
     eye: Eye,
@@ -197,7 +251,7 @@ impl PartialEq for Scene {
     fn eq(&self, o: &Self) -> bool {
         let looks = |s: &Self| {
             (
-                (s.eye, s.height, s.fov, s.sun, s.map),
+                (s.eye, s.height, s.fov, s.sun, s.map, s.objects),
                 (s.shadows, s.wireframe, s.normals, s.tonemap, s.plane),
                 (s.gamma, s.normal_scale, s.light),
             )
@@ -248,6 +302,12 @@ pub fn viewer(document: Document, options: Options) -> Element {
                     Some(Value::Cloud(points)) => Some(points),
                     _ => None,
                 },
+                objects: document.objects().map(|shape| {
+                    (
+                        shape,
+                        (OBJECT_METRES[shape.min(3)] / document.world().metres()) as f32,
+                    )
+                }),
                 map: (o.flat.get()).then(|| (o.map.get(), o.palette.get(), o.relief.get())),
                 eye: o.eye.get(),
                 // The map is 2 wide here.
@@ -329,8 +389,15 @@ impl Navigation {
                 cx.set_cursor(CursorIcon::Grabbing);
             }
             Event::PointerUp { .. } | Event::WindowFocusLost | Event::FocusOut => self.drag = None,
-            Event::Scroll { delta, .. } => {
-                eye.update(|e| e.zoom(steps(*delta)));
+            Event::Scroll { delta, position } => {
+                let (rect, at) = (cx.rect(), *position);
+                let to = astra::reactive::untrack(|| {
+                    let ground = document.layer(1)?;
+                    let fov = (options.fov.get() as f32).to_radians();
+                    let height = options.height.get() as f32 * document.world().relief() * 2.;
+                    eye.get().ground(rect, at, fov, height, ground.height()?)
+                });
+                eye.update(|e| e.zoom(delta.zoom_steps(), to));
             }
             Event::Key(k) if k.pressed => {
                 let (yaw, pitch) = match &k.key {
@@ -393,7 +460,7 @@ impl Navigation {
             Event::Scroll {
                 delta, position, ..
             } => {
-                map.update(|m| m.zoom_at(rect, *position, steps(*delta)));
+                map.update(|m| m.zoom_at(rect, *position, delta.zoom_steps()));
             }
             Event::Key(k) if k.pressed => {
                 let by = match &k.key {
@@ -414,13 +481,6 @@ impl Navigation {
         Propagation::Stop
     }
 }
-fn steps(delta: ScrollDelta) -> f32 {
-    match delta {
-        ScrollDelta::Lines { y, .. } => y,
-        ScrollDelta::Pixels { y, .. } => y / 48.,
-    }
-}
-
 /// The largest number of mesh vertices along a side; finer detail is in the shading.
 const MESH: usize = 512;
 
@@ -435,16 +495,32 @@ struct Maps {
     counts: [u32; 2],
     group: wgpu::BindGroup,
 }
+/// How high objects of size 1 are, by shape.
+const OBJECT_METRES: [f64; 4] = [18., 24., 3., 5.];
+/// The colour of their dots on the flat map.
+const OBJECT_DOTS: [[f32; 4]; 4] = [
+    [0.19, 0.42, 0.15, 1.],
+    [0.10, 0.32, 0.20, 1.],
+    [0.36, 0.50, 0.20, 1.],
+    [0.62, 0.59, 0.55, 1.],
+];
+/// Corners of one object: four bands of six sides, two triangles each.
+const OBJECT_CORNERS: u32 = 4 * 6 * 6;
+
 /// The points and paths as instances of a line.
 struct Marks {
     path: Option<Arc<Line>>,
     points: Option<Arc<Points>>,
+    /// The shape of the points as dots, or none if they are no objects or stand upright.
+    dots: Option<usize>,
+    upright: bool,
+    objects: Option<wgpu::Buffer>,
     buffer: Option<wgpu::Buffer>,
     count: u32,
 }
 /// Start and radius, end, colour.
 type Instance = [[f32; 4]; 3];
-fn instances(path: Option<&Line>, points: Option<&Points>) -> Vec<Instance> {
+fn instances(path: Option<&Line>, points: Option<&Points>, object: Option<usize>) -> Vec<Instance> {
     // Pieces short enough to follow the ground.
     const PIECE: f32 = 1. / 96.;
     const LINE: [f32; 4] = [1., 0.72, 0.42, 1.];
@@ -470,7 +546,10 @@ fn instances(path: Option<&Line>, points: Option<&Points>) -> Vec<Instance> {
     }
     if let Some(points) = points {
         let radius = if points.len() > 2000 { 2.2 } else { 3.6 };
-        out.extend(points.iter().map(|&p| dot(p, radius, DOT)));
+        out.extend(points.iter().map(|&p| match object {
+            Some(shape) => dot(p, 1.2 + p[2], OBJECT_DOTS[shape.min(3)]),
+            None => dot(p, radius, DOT),
+        }));
     }
     out
 }
@@ -480,6 +559,7 @@ struct Resources {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     marker: wgpu::RenderPipeline,
+    object: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     maps: Option<Maps>,
     marks: Marks,
@@ -617,6 +697,11 @@ impl Resources {
                 cache: None,
             })
         };
+        let object = wgpu::VertexBufferLayout {
+            array_stride: size_of::<[f32; 3]>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+        };
         let instance = wgpu::VertexBufferLayout {
             array_stride: size_of::<Instance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -628,9 +713,10 @@ impl Resources {
             layout,
             pipeline: pipeline("vertex", "fragment", &[]),
             marker: pipeline("mark", "mark_color", &[Some(instance)]),
+            object: pipeline("object", "object_color", &[Some(object)]),
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Heightmap viewer"),
-                size: 11 * 16,
+                size: 12 * 16,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -638,6 +724,9 @@ impl Resources {
             marks: Marks {
                 path: None,
                 points: None,
+                dots: None,
+                upright: false,
+                objects: None,
                 buffer: None,
                 count: 0,
             },
@@ -646,13 +735,30 @@ impl Resources {
 
     fn mark(&mut self, scene: &Scene) {
         let marks = &self.marks;
-        if shared(&marks.path, &scene.path) && shared(&marks.points, &scene.points) {
+        let shape = scene.objects.map(|o| o.0);
+        let upright = shape.is_some() && scene.map.is_none();
+        let dots = shape.filter(|_| !upright);
+        if shared(&marks.path, &scene.path)
+            && shared(&marks.points, &scene.points)
+            && (marks.dots, marks.upright) == (dots, upright)
+        {
             return;
         }
-        let list = instances(scene.path.as_deref(), scene.points.as_deref());
+        let points = scene.points.as_deref().filter(|p| !p.is_empty());
+        let list = instances(scene.path.as_deref(), points.filter(|_| !upright), dots);
         self.marks = Marks {
             path: scene.path.clone(),
             points: scene.points.clone(),
+            dots,
+            upright,
+            objects: points.filter(|_| upright).map(|points| {
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Objects"),
+                        contents: bytemuck::cast_slice(points),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    })
+            }),
             buffer: (!list.is_empty()).then(|| {
                 self.device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -779,7 +885,7 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
         _ => (0., 1.),
     };
     let [right, up, forward] = scene.eye.axes();
-    let near = 0.02;
+    let near = (scene.eye.distance * 0.05).min(0.02);
     let zoom = 1. / (scene.fov * 0.5).tan();
     let with = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
     let flag = |on: bool| f32::from(u8::from(on));
@@ -817,6 +923,10 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
             flag(scene.ground.is_some()),
         ],
         scene.light,
+        // The map is 2 wide here.
+        scene.objects.map_or([0.; 4], |(shape, height)| {
+            [shape as f32, height * 2., 0., 0.]
+        }),
     ];
     frame
         .gpu
@@ -867,6 +977,11 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
             quad(&mut pass, 3);
         }
     }
+    if let (Some(buffer), Some(points)) = (&res.marks.objects, &res.marks.points) {
+        pass.set_pipeline(&res.object);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..OBJECT_CORNERS, 0..points.len() as u32);
+    }
     if let Some(buffer) = &res.marks.buffer {
         pass.set_pipeline(&res.marker);
         pass.set_vertex_buffer(0, buffer.slice(..));
@@ -897,13 +1012,37 @@ mod tests {
         assert!(near(before, moved));
     }
 
+    /// Zooming goes to what is under the pointer and stays above the ground.
+    #[test]
+    fn zoom_goes_to_the_pointer() {
+        let rect = Rect::from_xywh(0., 0., 800., 500.);
+        let field = Field::generate(65, |x, y| 0.3 * (x * 9.).sin().abs() + 0.2 * y);
+        let at = Point::new(520., 300.);
+        let mut eye = Eye::default();
+        let under = |eye: Eye| {
+            eye.ground(rect, at, 0.8, 0.4, &field)
+                .expect("ground there")
+        };
+        let before = under(eye);
+        for _ in 0..12 {
+            eye.zoom(1., Some(under(eye)));
+        }
+        let after = under(eye);
+        let apart: f32 = (0..3).map(|i| (before[i] - after[i]).abs()).sum();
+        assert!(apart < 0.02, "{before:?} {after:?}");
+        assert!(eye.distance < 0.7);
+        // The sky has no ground.
+        let sky = Point::new(400., -4000.);
+        assert!(eye.ground(rect, sky, 0.8, 0.4, &field).is_none());
+    }
+
     #[test]
     fn paths_become_short_pieces() {
         let line = Line {
             points: vec![[0., 0., 0.], [0.5, 0., 1.], [0.5, 0.5, 0.]],
             closed: false,
         };
-        let marks = instances(Some(&line), Some(&vec![[0.1, 0.1, 0.]]));
+        let marks = instances(Some(&line), Some(&vec![[0.1, 0.1, 0.]]), None);
         assert_eq!(marks.len(), 48 * 2 + 3 + 1);
         assert_eq!(marks[0][0][..2], [0., 0.]);
         assert!(marks[..96].iter().all(|m| m[2] == marks[0][2]));

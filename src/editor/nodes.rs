@@ -501,6 +501,7 @@ pub fn options(node: &str, setting: &str) -> &'static [&'static str] {
         (_, "Local Metric") => &features::METRICS,
         ("BiomeMask", _) => &biomes::BIOMES,
         (_, "Engine") => &files::ENGINES,
+        ("ScatterObjects", "Show As") => &biomes::OBJECTS,
         ("ExportWorld", "Tile Size") => &tiles::SIZES,
         ("FlattenSite", _) => &["average height", "lowest height", "highest height"],
         ("RegionBlend", _) => &["add to the background", "replace the background"],

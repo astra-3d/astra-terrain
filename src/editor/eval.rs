@@ -160,6 +160,10 @@ fn run(
     if let Some(p) = progress {
         p.all.store(job.steps.len(), Relaxed);
     }
+    let named = (job.steps.iter())
+        .filter(|s| specs()[s.spec].name.starts_with("Export"))
+        .flat_map(|s| &s.settings)
+        .any(|(name, v)| *name == "File" && matches!(v, Setting::Text(p) if !p.is_empty()));
     for (index, step) in job.steps.iter().enumerate() {
         if let Some(p) = progress {
             p.done.store(index, Relaxed);
@@ -237,9 +241,12 @@ fn run(
         if let Some(all) = files
             && spec.name.starts_with("Export")
             && (all || fresh && node.on("Auto Export on Node Update"))
+            // Those without a file only matter if nothing has one.
+            && (!path.is_empty() || !named)
         {
             notes.push(files::export(&node, &job.project, job.world).map(|path| {
-                let wrote = format!("Wrote {}", path.display());
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                let wrote = format!("Wrote {}", name.display());
                 match (spec.name, node.height("input")) {
                     ("ExportHeightmap" | "ExportTiled", Some(h)) => {
                         format!("{wrote}: {}", job.world.span(h))
@@ -596,6 +603,8 @@ mod tests {
                 _ if kind == Kind::Text => true,
                 // Where it runs, not what it does.
                 ("Median3x3", "GPU") => true,
+                // How the viewport draws them.
+                ("ScatterObjects", "Show As") => true,
                 // Yes and no stay what they are.
                 ("SelectGt" | "SelectInterval" | "IslandLandMask", "Gain" | "Gamma") => true,
                 // The sample is never outside of the range.

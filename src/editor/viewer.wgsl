@@ -10,6 +10,7 @@ struct Scene {
     tone: vec4f,     // lowest and highest value, colours of the map, its shading
     size: vec4f,     // viewer in pixels, whether it is a map, whether there is ground
     light: vec4f,    // brightness of the picture, the sun and the sky, and the haze
+    object: vec4f,   // shape of the objects, height of one of size 1
 }
 @group(0) @binding(0) var<uniform> u: Scene;
 @group(0) @binding(1) var heights: texture_2d<f32>;
@@ -272,4 +273,90 @@ fn mark_color(v: Mark) -> @location(0) vec4f {
     // Dots have a dark rim, so that they show on light ground too.
     let rim = smoothstep(v.radius - 1.6, v.radius - 0.6, edge) * step(dot(line, line), 1e-4);
     return vec4f(mix(v.color.rgb, vec3f(0.04), rim), v.color.a * alpha);
+}
+
+// Objects: a stem and a body turned around it, in four bands of six sides. From far away
+// they are drawn larger than they are, or a forest would be too small to see.
+struct Object {
+    @builtin(position) clip: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) color: vec3f,
+    @location(3) @interpolate(flat) base: vec3f,
+}
+/// Height and radius of a ring, for an object 1 high.
+fn ring(shape: u32, i: u32) -> vec2f {
+    var broad = array(vec2f(0., .05), vec2f(.3, .05), vec2f(.5, .33), vec2f(.82, .27), vec2f(1., 0.));
+    var conifer = array(vec2f(0., .04), vec2f(.14, .04), vec2f(.15, .25), vec2f(.55, .13), vec2f(1., 0.));
+    var bush = array(vec2f(0., .3), vec2f(.25, .55), vec2f(.6, .52), vec2f(.9, .28), vec2f(1., 0.));
+    var rock = array(vec2f(-.1, .7), vec2f(.35, .72), vec2f(.75, .5), vec2f(.95, .25), vec2f(1., 0.));
+    switch shape {
+        case 0u: { return broad[i]; }
+        case 1u: { return conifer[i]; }
+        case 2u: { return bush[i]; }
+        default: { return rock[i]; }
+    }
+}
+@vertex
+fn object(
+    @builtin(vertex_index) index: u32,
+    @builtin(instance_index) which: u32,
+    @location(0) point: vec3f, // a place and a size
+) -> Object {
+    var out: Object;
+    let shape = u32(u.object.x);
+    let y = select(0., ground(point.xy), u.size.w > 0.5);
+    let base = vec3f(point.x * 2. - 1., y, point.y * 2. - 1.);
+    let far = dot(base - u.eye.xyz, u.forward.xyz);
+    if far <= u.forward.w {
+        out.clip = vec4f(2., 2., 2., 1.);
+        return out;
+    }
+    // Pixels for a length of 1 there, and the least height in pixels.
+    let scale = u.up.w * u.size.y * 0.5 / far;
+    let least = select(4., 9., shape < 2u) * u.size.y / 480.;
+    let height = max(u.object.y, least / scale) * point.z;
+    // Differences that stay with each object.
+    let chance = fract(sin(vec2f(f32(which) * 12.9898, f32(which) * 78.233)) * 43758.5453);
+
+    let band = index / 36u;
+    let side = (index / 6u) % 6u;
+    // Two triangles: 0 1 2, 2 1 3, with the first bit around and the second up.
+    var corners = array(0u, 1u, 2u, 2u, 1u, 3u);
+    let corner = corners[index % 6u];
+    let step = (side + (corner & 1u)) % 6u;
+    let low = ring(shape, band);
+    let high = ring(shape, band + 1u);
+    let here = select(low, high, corner >= 2u);
+    let angle = (f32(step) + chance.x * 6.) * 1.0471976;
+    let around = vec2f(cos(angle), sin(angle));
+    var radius = here.y * (0.85 + 0.3 * chance.y);
+    // Rocks are not round.
+    if shape == 3u { radius *= 0.75 + 0.5 * fract(f32(step) * 0.618 + chance.x); }
+    let slope = low.y - high.y;
+    out.normal = normalize(vec3f(around.x * (high.x - low.x), slope, around.y * (high.x - low.x)));
+    out.world = base + vec3f(around.x * radius, here.x, around.y * radius) * height;
+    out.base = base;
+    let tint = 0.82 + 0.36 * chance.y;
+    switch shape {
+        case 0u: { out.color = vec3f(0.20, 0.36, 0.13) * tint + vec3f(0.06, 0., 0.) * chance.x; }
+        case 1u: { out.color = vec3f(0.11, 0.27, 0.17) * tint; }
+        case 2u: { out.color = vec3f(0.30, 0.41, 0.17) * tint; }
+        default: { out.color = vec3f(0.47, 0.44, 0.41) * tint; }
+    }
+    if shape < 2u && band == 0u { out.color = vec3f(0.27, 0.19, 0.12); }
+    // Darker below, where the body shades itself.
+    out.color *= 0.6 + 0.5 * here.x;
+    out.clip = project(out.world);
+    return out;
+}
+@fragment
+fn object_color(v: Object) -> @location(0) vec4f {
+    let normal = normalize(v.normal);
+    if u.look.y > 0.5 { return vec4f(normal.xzy * 0.5 + 0.5, 1.); }
+    let light = max(dot(normal, u.sun.xyz) * 0.75 + 0.25, 0.) * sunlight(v.base + vec3f(0., 0.004, 0.));
+    let color = v.color * (light * 1.3 * u.light.y + 0.3 * (0.6 + 0.4 * normal.y) * u.light.z);
+    let far = length(v.world - u.eye.xyz);
+    let haze = 1. - exp(-pow(far * u.light.w * 0.5, 2.));
+    return vec4f(mix(finish(color), vec3f(0.27), haze), 1.);
 }

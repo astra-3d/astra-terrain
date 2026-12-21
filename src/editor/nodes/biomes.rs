@@ -225,6 +225,9 @@ fn layers(node: &Node<'_>) -> Option<Out> {
     ])
 }
 
+/// What scattered objects look like in the viewport, which knows them by number.
+pub const OBJECTS: [&str; 4] = ["broadleaf trees", "conifers", "bushes", "rocks"];
+
 fn scatter(node: &Node<'_>) -> Option<Out> {
     let n = node.n;
     let ground = node.height("elevation").map(|h| h.blurred(0.002));

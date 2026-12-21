@@ -282,7 +282,27 @@ fn sheet(
         out.push(note(text));
     }
     if spec.name.starts_with("Export") {
-        let export = Button::new("Export", move || document.export.update(|e| *e += 1));
+        let file = settings.get("File");
+        let name = spec.name;
+        let export = Button::with_context("Export", move |cx| {
+            // Without a file there is nothing to do but ask for one.
+            if let Some(Control::File(path)) = file
+                && path.get_untracked().as_os_str().is_empty()
+            {
+                let (kind, endings) = file_type(name);
+                let request = FileDialogRequest {
+                    title: "Export".into(),
+                    mode: FileDialogMode::Save,
+                    filters: vec![(kind.into(), endings.iter().map(|&e| e.into()).collect())],
+                    ..Default::default()
+                };
+                match cx.pick_path(&request) {
+                    Some(chosen) => path.set(chosen),
+                    None => return,
+                }
+            }
+            document.export.update(|e| *e += 1);
+        });
         out.push(
             Flex::column()
                 .cross_align(Align::Fill)
@@ -291,6 +311,20 @@ fn sheet(
         );
     }
     Flex::column().cross_align(Align::Fill).with(out)
+}
+
+/// What a node reads or writes, and the endings of its files.
+fn file_type(node: &str) -> (&'static str, &'static [&'static str]) {
+    match node {
+        "ExportAsset" => ("Mesh", &["obj", "stl", "ply"]),
+        "ExportCloudToPly" | "ExportPointsToPly" => ("Points", &["ply"]),
+        "ExportCloud" | "ExportInstances" | "ExportPath" | "CloudFromCsv" | "PathFromCsv" => {
+            ("Table", &["csv"])
+        }
+        "ExportWorld" => ("World", &["json"]),
+        "ExportHeightmap" | "ImportHeightmap" => ("Heightmap", &["png", "raw", "r16"]),
+        _ => ("Image", &["png"]),
+    }
 }
 
 fn note(text: &'static str) -> Element {
@@ -577,15 +611,7 @@ fn row(
             } else {
                 FileDialogMode::Open
             };
-            let (kind, endings): (_, &[&str]) = match node {
-                "ExportAsset" => ("Mesh", &["obj", "stl", "ply"]),
-                "ExportCloudToPly" | "ExportPointsToPly" => ("Points", &["ply"]),
-                "ExportCloud" | "ExportInstances" | "ExportPath" | "CloudFromCsv"
-                | "PathFromCsv" => ("Table", &["csv"]),
-                "ExportWorld" => ("World", &["json"]),
-                "ExportHeightmap" | "ImportHeightmap" => ("Heightmap", &["png", "raw", "r16"]),
-                _ => ("Image", &["png"]),
-            };
+            let (kind, endings) = file_type(node);
             block(
                 FilePathField::new(name, path)
                     .mode(mode)

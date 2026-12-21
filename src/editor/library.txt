@@ -9,7 +9,7 @@ World|RoadNetwork|h:elevation,c:sites,h:water_depth,h:mask nogo|h:elevation,h:ro
 World|BiomeMap|h:elevation,h:water_depth,h:moisture|h:biomes,h:temperature,h:moisture,t:texture|f:Temperature,f:Height Cooling,f:Colder North,f:Moisture,f:Beach Width,f:Border Wander,s:Seed
 World|BiomeMask|h:biomes|h:mask|e:Biome,f:Edge Softness
 World|LayerWeights|h:elevation,h:water_depth,h:biomes|t:texture,h:grass,h:rock,h:sand,h:snow,t:splatmap|f:Rock Slope,f:Snow Line,f:Sand Width,f:Transition,f:Detail,s:Seed
-World|ScatterObjects|h:elevation,h:density,h:water_depth,h:mask avoid|c:cloud,h:coverage|f:Spacing,i:Most Objects,r:Size Range,f:Clumping,f:Steepest Slope,r:Elevation Range,f:Clearance,s:Seed
+World|ScatterObjects|h:elevation,h:density,h:water_depth,h:mask avoid|c:cloud,h:coverage|f:Spacing,i:Most Objects,r:Size Range,f:Clumping,f:Steepest Slope,r:Elevation Range,f:Clearance,e:Show As,s:Seed
 Boundaries|Bulkify|h:input,h:dx,h:dy|h:output|f:amplitude,e:bulk_type,v:center,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
 Boundaries|Falloff|h:input,h:dr|h:output|e:distance_function,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:strength
 Boundaries|SetBorders|h:input|h:output|f:radius,b:unique_border_value,f:value_east,f:value_north,f:value_south,f:value_west
@@ -48,7 +48,7 @@ Export|ExportPath|p:input||b:Add Project Name as Prefix,b:Auto Export on Node Up
 Export|ExportPointsToPly|v:point_data1,v:point_data2,v:point_data3,v:x,v:y,v:z||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin
 Export|ExportTexture|t:texture||b:16 bit,b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportTiled|h:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,e:PNG Bit Depth,p:File,i:Leading Zeroes,b:Overlapping Edges,b:Reverse y-indexing,i:Nb. of Tiles (x),i:Nb. of Tiles (y)
-Export|ExportWorld|h:elevation,t:splatmap,t:texture,h:detail mask||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Engine,e:Tile Size,i:Nb. of Tiles,b:Overlapping Edges,f:Detail Height,f:Detail Size,s:Seed
+Export|ExportWorld|h:elevation,t:splatmap,t:texture,h:detail mask,c:objects||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Engine,e:Tile Size,i:Nb. of Tiles,b:Overlapping Edges,f:Detail Height,f:Detail Size,s:Seed
 Export|ImportHeightmap||h:output|b:Clip Range,b:Flip Y,p:File,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:Sampling Method
 Export|ImportTexture||t:texture|b:flip_y,p:File
 Filter|PostProcess|h:in|h:out|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius

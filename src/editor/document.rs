@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// A painted heightmap as its editor has it, row by row from the top.
 pub type Strokes = [[f32; CANVAS]; CANVAS];
@@ -323,7 +324,19 @@ pub const LAYERS: [(&str, &[&str]); 6] = [
 struct Revision {
     graph: Rc<Graph>,
     selected: Selection,
+    values: Values,
 }
+/// The settings of every node as text. Nodes that did not change share theirs.
+type Values = Rc<HashMap<u64, Rc<Vec<String>>>>;
+/// What the history knows of the settings.
+#[derive(Clone, Default)]
+struct Known {
+    values: Values,
+    /// The setting that changed last, and when.
+    last: Option<((u64, usize), Instant)>,
+}
+/// Changes of one setting that follow each other faster than this undo as one.
+const GESTURE: Duration = Duration::from_millis(700);
 #[derive(Clone, Default)]
 struct History {
     past: VecDeque<Revision>,
@@ -372,6 +385,7 @@ pub struct Document {
     pub selection: Signal<Selection>,
     pub camera: Signal<Option<Camera>>,
     history: Signal<History>,
+    known: Signal<Known>,
     settings: Signal<HashMap<u64, Rc<Settings>>>,
     pub straight: Signal<bool>,
     /// Where the canvas is and what it shows.
@@ -397,6 +411,8 @@ pub struct Document {
     pub export: Signal<u64>,
     /// Shown in the status bar.
     pub status: Signal<String>,
+    /// The status, if it tells of something that went wrong.
+    pub trouble: Signal<String>,
     /// How much of the graph is computed, from 0 to 1.
     pub progress: Signal<f32>,
     /// The node that is being computed.
@@ -665,6 +681,7 @@ const WORLD: Example = Example {
         ("Preview", 2864., 208.),
         ("BiomeMask", 2352., 400.),
         ("ScatterObjects", 2608., 432.),
+        ("ExportWorld", 2864., 480.),
     ],
     links: &[
         (0, "elevation", 6, "background"),
@@ -696,12 +713,16 @@ const WORLD: Example = Example {
         (12, "elevation", 16, "elevation"),
         (9, "water_depth", 16, "water_depth"),
         (15, "texture", 16, "texture"),
-        (10, "sites", 16, "cloud"),
+        (18, "cloud", 16, "cloud"),
         (13, "biomes", 17, "biomes"),
         (17, "mask", 18, "density"),
         (12, "elevation", 18, "elevation"),
         (9, "water_depth", 18, "water_depth"),
         (12, "road_mask", 18, "mask avoid"),
+        (12, "elevation", 19, "elevation"),
+        (14, "splatmap", 19, "splatmap"),
+        (15, "texture", 19, "texture"),
+        (18, "cloud", 19, "objects"),
     ],
     routes: &[],
     values: &[
@@ -737,6 +758,7 @@ impl Document {
             selection: signal(Selection::new()),
             camera: signal(None),
             history: signal(History::default()),
+            known: signal(Known::default()),
             settings: signal(HashMap::new()),
             straight: signal(false),
             view: signal(None),
@@ -753,6 +775,7 @@ impl Document {
             round: signal(0),
             export: signal(0),
             status: signal(String::new()),
+            trouble: signal(String::new()),
             progress: signal(0.),
             busy: signal(None),
         });
@@ -878,6 +901,7 @@ impl Document {
     fn open(self, sheets: Vec<Sheet>) {
         batch(|| {
             self.settings.update(HashMap::clear);
+            self.known.set(Known::default());
             for sheet in &sheets {
                 self.add_settings(sheet.graph.nodes());
             }
@@ -1122,6 +1146,33 @@ impl Document {
             })
         })
     }
+    /// Which of the shapes of `OBJECTS` in the scatter node the points in the viewer
+    /// have, if they are objects.
+    pub fn objects(self) -> Option<usize> {
+        const POINTS: usize = 4;
+        let (input, port, _) = self
+            .ports(POINTS)
+            .into_iter()
+            .nth(self.layers[POINTS].get())?;
+        let mut id = self.shown.get()?;
+        let graph = self.graph.get();
+        if input {
+            let mut links = graph.links().iter();
+            id = links
+                .find(|l| l.to.node == id && l.to.port == port)?
+                .from
+                .node;
+        }
+        if graph.node(id)?.title != "ScatterObjects" {
+            return None;
+        }
+        let spec = &library::specs()[library::find("ScatterObjects")?];
+        let place = spec.settings.iter().position(|s| s.1 == "Show As")?;
+        match self.settings(id)?.items.get(place)?.2.setting() {
+            Setting::Choice(shape) => Some(shape),
+            _ => None,
+        }
+    }
     /// What a layer of the viewer shows.
     pub fn layer(self, layer: usize) -> Option<Value> {
         if !self.visible[layer].get() {
@@ -1141,6 +1192,61 @@ impl Document {
             };
             side.get(port)?.clone()
         })
+    }
+
+    /// Says what went wrong.
+    pub fn fail(self, text: String) {
+        self.trouble.set(text.clone());
+        self.status.set(text);
+    }
+    /// The settings now.
+    fn values(self) -> Values {
+        let known = self.known.get_untracked().values;
+        untrack(|| {
+            self.settings.with(|all| {
+                let values = all.iter().map(|(id, settings)| {
+                    let now = settings.values();
+                    let same = known.get(id).filter(|before| ***before == now);
+                    (*id, same.cloned().unwrap_or_else(|| Rc::new(now)))
+                });
+                Rc::new(values.collect())
+            })
+        })
+    }
+    /// Puts settings that changed since the last time into the history, for undo.
+    pub fn note_settings(self, now: Instant) {
+        let known = self.known.get_untracked();
+        let values = self.values();
+        // Nodes that are new came with their settings.
+        let changed = values.iter().find_map(|(id, new)| {
+            let old = known.values.get(id)?;
+            let place = old.iter().zip(&**new).position(|(a, b)| a != b)?;
+            Some((*id, place))
+        });
+        let mut last = known.last;
+        if let Some(which) = changed {
+            let goes_on = known
+                .last
+                .is_some_and(|(before, at)| before == which && now.duration_since(at) < GESTURE);
+            if !goes_on {
+                self.remember(Revision {
+                    graph: self.graph.get_untracked(),
+                    selected: self.selection.get_untracked(),
+                    values: known.values,
+                });
+            }
+            last = Some((which, now));
+        }
+        self.known.set(Known { values, last });
+    }
+    fn remember(self, revision: Revision) {
+        self.history.update(|h| {
+            h.future.clear();
+            if h.past.len() >= 100 {
+                h.past.pop_front();
+            }
+            h.past.push_back(revision);
+        });
     }
 
     pub fn can_undo(self) -> bool {
@@ -1173,12 +1279,17 @@ impl Document {
     }
 
     pub fn apply(self, edit: Edit) {
+        self.note_settings(Instant::now());
+        // Whatever comes next is a step of its own.
+        self.known.update(|k| k.last = None);
         let current = Revision {
             graph: self.graph.get_untracked(),
             selected: self.selection.get_untracked(),
+            values: self.known.get_untracked().values,
         };
         if matches!(edit, Edit::Undo | Edit::Redo) {
             let mut next = None;
+            let current_values = current.values.clone();
             self.history.update(|h| {
                 if edit == Edit::Undo {
                     next = h.past.pop_back();
@@ -1193,8 +1304,22 @@ impl Document {
                 }
             });
             if let Some(revision) = next {
-                self.graph.set(revision.graph);
-                self.selection.set_if_changed(revision.selected);
+                batch(|| {
+                    for node in revision.graph.nodes() {
+                        let now = current_values.get(&node.id);
+                        if let (Some(settings), Some(values)) = (
+                            untrack(|| self.settings(node.id)),
+                            revision.values.get(&node.id),
+                        ) && now != Some(values)
+                        {
+                            settings.restore(values);
+                        }
+                    }
+                    self.graph.set(revision.graph);
+                    self.selection.set_if_changed(revision.selected);
+                });
+                let values = self.values();
+                self.known.set(Known { values, last: None });
             }
             return;
         }
@@ -1356,16 +1481,10 @@ impl Document {
         let links = graph.links().iter().map(|l| (l.to.node, l.from.node));
         let start: Vec<u64> = graph.nodes().iter().map(|n| n.id).collect();
         if order(&start, links).is_none() {
-            self.status.set("A connection cannot form a loop".into());
+            self.fail("A connection cannot form a loop".into());
             return;
         }
-        self.history.update(|h| {
-            h.future.clear();
-            if h.past.len() >= 100 {
-                h.past.pop_front();
-            }
-            h.past.push_back(current);
-        });
+        self.remember(current);
         // The view fits the graph only until someone works on it.
         if self.camera.get_untracked().is_none() {
             self.camera.set(self.view.get_untracked().map(|(_, c)| c));
@@ -1741,6 +1860,54 @@ mod tests {
         assert_eq!(contents(document), before);
         document.apply(Edit::Redo);
         assert_eq!(document.graph.get().nodes().len(), 5);
+    }
+
+    /// A drag is one step, another setting is the next, and steps of the graph fit between.
+    #[test]
+    fn settings_undo() {
+        let document = Document::new();
+        document.load(&WORLD);
+        let start = Instant::now();
+        let at = |ms: u64| document.note_settings(start + Duration::from_millis(ms));
+        at(0);
+        assert!(!document.can_undo(), "nothing happened yet");
+        let before = document.to_text();
+        let sketch = document.settings(0).unwrap();
+        let Some(Control::Canvas(canvas)) = sketch
+            .items
+            .iter()
+            .map(|i| i.2)
+            .find(|c| matches!(c, Control::Canvas(_)))
+        else {
+            panic!("no canvas");
+        };
+        for i in 0..5 {
+            canvas.update(|rows| rows[3][i] = 0.6);
+            at(100 + 50 * i as u64);
+        }
+        let painted = document.to_text();
+        let Some(Control::Number(level)) = sketch.get("Sea Level") else {
+            panic!("no level");
+        };
+        level.set(0.3);
+        at(400);
+        let lower = document.to_text();
+        document.apply(Edit::Duplicate(Selection::from([1])));
+        document.apply(Edit::Undo);
+        assert_eq!(document.to_text(), lower);
+        document.apply(Edit::Undo);
+        assert_eq!(document.to_text(), painted);
+        document.apply(Edit::Undo);
+        assert_eq!(document.to_text(), before);
+        assert!(!document.can_undo());
+        document.apply(Edit::Redo);
+        assert_eq!(document.to_text(), painted);
+        at(5000);
+        assert!(document.can_redo(), "undo is no change of its own");
+        // Another project starts without a history.
+        document.load(&EROSION);
+        at(5100);
+        assert!(!document.can_undo());
     }
 
     #[test]

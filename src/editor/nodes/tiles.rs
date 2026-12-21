@@ -5,7 +5,7 @@ use super::super::field::{Field, Picture, ramp};
 use super::super::noise::Fractal;
 use super::super::units::World;
 use super::Node;
-use super::files::{ENGINES, placed, said, write_png};
+use super::files::{ENGINES, objects, placed, said, write_png};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -227,6 +227,16 @@ pub fn export(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, S
         return Err(e);
     }
 
+    let mut listed = None;
+    if let Some(points) = node.cloud("objects") {
+        // On the ground as it was written, detail included.
+        let on = |x: f32, y: f32| ground.at(f64::from(x), f64::from(y));
+        let name = format!("{stem}_objects.csv");
+        let path = target.with_file_name(&name);
+        objects(points, engine, Some(node.seed()), world, on, &path)?;
+        listed = Some(name);
+    }
+
     let (lo, hi) = ground.span();
     let (lo, hi) = (f64::from(lo) * world.height, f64::from(hi) * world.height);
     let spacing = world.spacing(grid.samples());
@@ -247,6 +257,9 @@ pub fn export(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, S
             (hi - lo) * 100. / 512.,
             (hi + lo) * 50.,
         );
+    }
+    if let Some(name) = listed {
+        let _ = writeln!(text, "  \"objects\": \"{}\",", quoted(&name));
     }
     text += "  \"tiles\": [\n";
     let edge = world.metres();
@@ -347,7 +360,13 @@ mod tests {
             })
             .collect();
         let splat = Picture::generate(33, |x, y| [x, 1. - x, y, 1.]);
-        let inputs = [Some(Value::from(hill())), Some(splat.into()), None, None];
+        let inputs = [
+            Some(Value::from(hill())),
+            Some(splat.into()),
+            None,
+            None,
+            Some(vec![[0.5, 0.5, 0.7]].into()),
+        ];
         let node = Node::new(spec, &settings, &inputs, 33);
         let path = super::super::files::export(&node, "p", WORLD).unwrap();
         assert!(
@@ -383,6 +402,19 @@ mod tests {
         }
         assert!(folder.join("land_splatmap_x2_y2.png").exists());
         assert!(text.contains("\"landscape_scale\""));
+        // The object stands on the ground of the tile in the middle.
+        let table = std::fs::read_to_string(folder.join("land_objects.csv")).unwrap();
+        let up: f32 = (table.lines().nth(1).unwrap().split(',').nth(2).unwrap())
+            .parse()
+            .unwrap();
+        let number = |name: &str| -> f32 {
+            let rest = text.split_once(&format!("\"{name}\": ")).unwrap().1;
+            rest.split(',').next().unwrap().trim().parse().unwrap()
+        };
+        let (lo, hi) = (number("black_metres"), number("white_metres"));
+        let there = lo + f32::from(a[256 * n + 256]) / 65535. * (hi - lo);
+        assert!((up / 100. - there).abs() < 0.02, "{up} {there}");
+        assert!(text.contains("\"objects\": \"land_objects.csv\""));
         // The last tile starts two thirds along the 2 km, in centimetres.
         assert!(text.contains("[133333.333, 133333.333, 0.000], \"heights\": \"land_x2_y2.png\""));
         assert_eq!(text.matches("\"corner\"").count(), 9);
@@ -419,7 +451,7 @@ mod tests {
             .map(|&(kind, name)| (name, defaults::setting(spec.name, kind, name)))
             .collect();
         let mask = Field::generate(33, |x, _| if x < 0.5 { 0. } else { 1. });
-        let inputs = [Some(hill().into()), None, None, Some(mask.into())];
+        let inputs = [Some(hill().into()), None, None, Some(mask.into()), None];
         let node = Node::new(spec, &settings, &inputs, 33);
         let ground = Ground::of(&node, WORLD, Grid::of(&node)).unwrap();
         let (lo, hi) = ground.span();
@@ -457,6 +489,7 @@ mod tests {
         let inputs = [
             of("RoadNetwork", "elevation"),
             of("LayerWeights", "splatmap"),
+            None,
             None,
             None,
         ];

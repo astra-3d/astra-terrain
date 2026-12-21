@@ -332,19 +332,32 @@ fn tiles(node: &Node<'_>, h: &Field, target: &Path) -> Result<PathBuf, String> {
 fn instances(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, String> {
     let points = (node.cloud("cloud")).ok_or("ExportInstances: nothing is connected to cloud.")?;
     let ground = node.sampler("elevation", 0.);
-    let (engine, turned) = (node.pick("Engine"), node.on("Random Rotation"));
+    let turned = node.on("Random Rotation").then(|| node.seed());
+    let path = target.with_extension("csv");
+    objects(points, node.pick("Engine"), turned, world, ground, &path)?;
+    Ok(path)
+}
+/// Writes a line for each object, turned at random if there is a seed.
+pub fn objects(
+    points: &Points,
+    engine: usize,
+    turned: Option<u32>,
+    world: World,
+    ground: impl Fn(f32, f32) -> f32,
+    path: &Path,
+) -> Result<(), String> {
     let mut text = String::from("x,y,z,yaw,scale\n");
     for (i, &[x, y, size]) in points.iter().enumerate() {
         let up = f64::from(ground(x, y)) * world.height;
         let place = [f64::from(x), f64::from(y)];
         let [a, b, c] = placed(engine, place, up, world.metres());
-        let [turn]: [f32; 1] = random(i as i32, 5, node.seed());
-        let turn = if turned { turn * 360. } else { 0. };
+        let turn = turned.map_or(0., |seed| {
+            let [turn]: [f32; 1] = random(i as i32, 5, seed);
+            turn * 360.
+        });
         let _ = writeln!(text, "{a:.3},{b:.3},{c:.3},{turn:.1},{size:.3}");
     }
-    let path = target.with_extension("csv");
-    std::fs::write(&path, text).map_err(|e| said(&path, &e))?;
-    Ok(path)
+    std::fs::write(path, text).map_err(|e| said(path, &e))
 }
 
 /// Points with up to three numbers each, moved into the box the settings give.
