@@ -19,6 +19,7 @@ mod parts;
 mod properties;
 mod swatch;
 mod thumb;
+mod units;
 mod viewer;
 mod welcome;
 

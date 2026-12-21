@@ -75,6 +75,10 @@ fn show(spec: &Spec) -> Show {
         "WaterMask" | "SnowMeltingMap" | "TextureSelectColor" | "HeightmapToMask" => {
             return Show::Mask;
         }
+        "WorldSketch" => return Show::Wet,
+        "RegionMap" => return Show::Texture,
+        "RegionBlend" => return Show::Block,
+        "RegionMask" => return Show::Mask,
         "WaterElevationFromDepth" => return Show::Section,
         "DirectionalBlur" | "ExpandShrink" => return Show::Relief,
         _ => {}
@@ -218,6 +222,22 @@ fn sample(spec: &Spec, how: Show, i: usize, n: usize) -> Option<Value> {
     let lake = || land(n).map(|v| (0.36 - v).max(0.));
     let part = spec.category;
     Some(match (kind, name) {
+        // Three regions side by side, with ground that nobody mistakes for another.
+        (_, "regions") => Field::generate(n, |x, y| {
+            ((x + 0.1 * (y * 7.).sin()) * 3.).floor().clamp(0., 2.) / 6. + 1. / 6.
+        })
+        .into(),
+        ("cloud", "centers") => return None,
+        (_, "background") if spec.group() == "World" => return None,
+        (_, "region 1") => {
+            Field::generate(n, |x, y| 0.45 + 0.45 * noise(x * 14., y * 14., 2).abs()).into()
+        }
+        (_, "region 2") => Field::constant(n, 0.12).into(),
+        (_, "region 3") => {
+            let step = |v: f32| (v * 5.).floor() / 5.;
+            Field::generate(n, |x, y| step(0.6 + 0.5 * noise(x * 5., y * 5., 8))).into()
+        }
+        (_, name) if name.starts_with("region ") => return None,
         ("texture", _) => colors(n, i % 2 == 1 && spec.name != "TextureQuiltingExpand").into(),
         // Where water rises.
         ("cloud", _) if spec.group() == "Hydrology" => vec![[0.56, 0.5, 1.]].into(),
@@ -300,6 +320,8 @@ fn tuned(spec: &Spec) -> Vec<(&'static str, Setting)> {
         | "RelativeDistanceFromSkeleton" => {
             vec![("value", Number(0.42)), ("threshold", Number(0.42))]
         }
+        "RegionBlend" => vec![("Blend Width", Number(0.04)), ("Strength", Number(1.))],
+        "RegionMask" => vec![("Region", Number(2.))],
         "PostProcess" => vec![("Gain", Number(3.))],
         "SpectralEqualizer" => vec![("Band Weights", Curve(vec![1., 0.8, 0.1, 0.]))],
         "Brush" => vec![("Heightmap", Setting::Canvas(stroke_of_brush().into()))],
@@ -557,7 +579,9 @@ fn draw(spec: &Spec, width: usize) -> Option<Canvas> {
         let i = (spec.outputs.iter()).position(|o| names.contains(&o.1))?;
         made.get(i)?.as_ref()
     };
-    let main = port(&["out", "output", "elevation", "R"]).or(made.iter().flatten().next())?;
+    let main = port(&["out", "output", "elevation", "R"])
+        .or_else(|| port(&["texture"]).filter(|_| how == Show::Texture))
+        .or(made.iter().flatten().next())?;
     let accent = category(spec.category).accent;
     let accent = [accent.r, accent.g, accent.b];
     let field = match main {

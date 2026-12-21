@@ -1,5 +1,6 @@
 //! Reading and writing files.
 use super::super::field::{Field, Picture, Points};
+use super::super::units::World;
 use super::{Node, Out, one, texture};
 use std::fmt::Write as _;
 use std::fs::File;
@@ -119,7 +120,7 @@ pub fn read_points(path: &str) -> Option<Points> {
 }
 
 /// Writes what an export node receives. Returns where it went.
-pub fn export(node: &Node<'_>, project: &str) -> Result<PathBuf, String> {
+pub fn export(node: &Node<'_>, project: &str, world: World) -> Result<PathBuf, String> {
     let name = node.spec.name;
     let missing = |what: &str| format!("{name}: nothing is connected to {what}.");
     let target = target(node, project)?;
@@ -190,7 +191,7 @@ pub fn export(node: &Node<'_>, project: &str) -> Result<PathBuf, String> {
             };
             points_ply(node, &columns, target.with_extension("ply"))
         }
-        "ExportAsset" => asset(node, &target),
+        "ExportAsset" => asset(node, &target, world),
         _ => Err(format!("{name} does not write files.")),
     }
 }
@@ -434,7 +435,7 @@ fn mesh(h: &Field, mask: Option<&Field>, most: Option<f32>) -> Mesh {
     Mesh { n, corners, faces }
 }
 
-fn asset(node: &Node<'_>, target: &Path) -> Result<PathBuf, String> {
+fn asset(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, String> {
     let h = node
         .height("elevation")
         .ok_or("ExportAsset: nothing is connected to elevation.")?;
@@ -450,15 +451,20 @@ fn asset(node: &Node<'_>, target: &Path) -> Result<PathBuf, String> {
         (mesh(h, node.height("mask"), None), h.clone())
     };
     let (mesh, field) = mesh;
-    let scale = node.f("Elevation Scale");
+    // Length of an edge, and height as a share of it.
+    let (edge, scale) = if node.on("Real Size in Metres") {
+        (world.metres() as f32, world.relief())
+    } else {
+        (1., node.f("Elevation Scale"))
+    };
     let last = (mesh.n - 1) as f32;
     let place = |i: u32| {
         let (x, y) = (i as usize % mesh.n, i as usize / mesh.n);
         // Height is up, and the first row lies at the back.
         [
-            x as f32 / last,
-            field.data[i as usize] * scale,
-            y as f32 / last,
+            x as f32 / last * edge,
+            field.data[i as usize] * scale * edge,
+            y as f32 / last * edge,
         ]
     };
     let stem = target
@@ -494,7 +500,7 @@ fn asset(node: &Node<'_>, target: &Path) -> Result<PathBuf, String> {
                 writeln!(out, "mtllib {stem}.mtl\nusemtl terrain")?;
                 for &i in &mesh.corners {
                     let [x, y, z] = place(i);
-                    writeln!(out, "v {x} {y} {z}\nvt {x} {}", 1. - z)?;
+                    writeln!(out, "v {x} {y} {z}\nvt {} {}", x / edge, 1. - z / edge)?;
                 }
                 for f in &mesh.faces {
                     let [a, b, c] = f.map(|i| i + 1);
@@ -555,6 +561,56 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_is_as_large_as_the_world() {
+        use super::super::super::library::{find, specs};
+        use super::super::super::{defaults, nodes::Setting};
+        let spec = &specs()[find("ExportAsset").unwrap()];
+        let world = World {
+            size: 8.,
+            height: 1600.,
+        };
+        let largest = |real: bool| {
+            let name = format!("astra-size-{}-{real}.obj", std::process::id());
+            let file = std::env::temp_dir().join(name);
+            let settings: Vec<_> = (spec.settings.iter())
+                .map(|&(kind, name)| {
+                    let value = match name {
+                        "File" => Setting::Text(file.display().to_string()),
+                        "Real Size in Metres" => Setting::Flag(real),
+                        "Mesh Type" | "Export Format" => Setting::Choice(0),
+                        _ => defaults::setting(spec.name, kind, name),
+                    };
+                    (name, value)
+                })
+                .collect();
+            let mut inputs = vec![None; spec.inputs.len()];
+            let place = spec.inputs.iter().position(|p| p.1 == "elevation").unwrap();
+            inputs[place] = Some(Field::generate(17, |x, _| x).into());
+            let path = export(&Node::new(spec, &settings, &inputs, 17), "p", world).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            for end in [".obj", ".mtl", "_normal.png"] {
+                let stem = file.with_extension("");
+                let _ = std::fs::remove_file(format!("{}{end}", stem.display()));
+            }
+            let mut most = [0f32; 5];
+            for line in text.lines() {
+                let (kind, rest) = line.split_once(' ').unwrap_or_default();
+                let from = match kind {
+                    "v" => 0,
+                    "vt" => 3,
+                    _ => continue,
+                };
+                for (m, v) in most[from..].iter_mut().zip(rest.split(' ')) {
+                    *m = m.max(v.parse().unwrap());
+                }
+            }
+            most
+        };
+        assert_eq!(largest(true), [8000., 1600., 8000., 1., 1.]);
+        assert_eq!(largest(false), [1., 0.2, 1., 1., 1.]);
+    }
 
     #[test]
     fn a_thinner_mesh_still_covers_the_ground() {

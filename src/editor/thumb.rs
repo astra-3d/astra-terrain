@@ -17,6 +17,7 @@ pub struct Subject {
     /// Whether it is an input, and its number.
     ports: [Option<(bool, usize)>; 3],
     sand: bool,
+    relief: f32,
 }
 impl Subject {
     /// What the viewport would show of this document.
@@ -31,6 +32,8 @@ impl Subject {
         let sand = (job.steps.iter()).any(|s| specs()[s.spec].name.contains("Dune"));
         Some(Self {
             sand,
+            // A little more than in the viewport, as the pictures are small.
+            relief: job.world.relief() * 2.2,
             job,
             node: document.shown.get_untracked()?,
             ports: [port(1), port(5), port(0)],
@@ -66,9 +69,9 @@ struct Scene {
     color: Option<Arc<Picture>>,
     /// Without colours of its own, the ground is a desert.
     sand: bool,
+    /// Height of the highest ground.
+    relief: f32,
 }
-/// Height of the highest ground, as in the viewport.
-const RELIEF: f32 = 0.5;
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -92,6 +95,7 @@ impl Scene {
         };
         Some(Self {
             sand: subject.sand,
+            relief: subject.relief,
             ground: port(0)?.height()?.clone(),
             water: port(1).and_then(|v| v.height().cloned()),
             color: match port(2) {
@@ -103,11 +107,11 @@ impl Scene {
     /// Height of the ground, and of what covers it, at a point of the ground plane.
     fn heights(&self, x: f32, z: f32) -> (f32, f32) {
         let (u, v) = (x * 0.5 + 0.5, z * 0.5 + 0.5);
-        let ground = self.ground.at(u, v) * RELIEF;
+        let ground = self.ground.at(u, v) * self.relief;
         let depth = self
             .water
             .as_ref()
-            .map_or(0., |w| w.at(u, v).max(0.) * RELIEF);
+            .map_or(0., |w| w.at(u, v).max(0.) * self.relief);
         (ground, depth)
     }
     fn picture(&self) -> GpuLayer {
@@ -150,7 +154,7 @@ impl Scene {
         let sky = [0.21 + 0.09 * down; 3];
         // The part of the ray inside the box around the terrain.
         let (mut near, mut far) = (0_f32, f32::MAX);
-        for (k, (low, high)) in [(-1., 1.), (-0.03, RELIEF * 1.6), (-1., 1.)]
+        for (k, (low, high)) in [(-1., 1.), (-0.03, self.relief * 1.6), (-1., 1.)]
             .into_iter()
             .enumerate()
         {
@@ -210,7 +214,7 @@ impl Scene {
                 break;
             }
         }
-        let height = ground / RELIEF;
+        let height = ground / self.relief;
         let base = match &self.color {
             Some(texture) => {
                 let c = texture.at(x * 0.5 + 0.5, z * 0.5 + 0.5);
@@ -264,7 +268,7 @@ mod tests {
     #[test]
     fn every_example_has_a_picture() {
         let subjects = subjects(&[]);
-        assert_eq!(subjects.len(), 6);
+        assert_eq!(subjects.len(), super::super::document::EXAMPLES.len());
         for (i, subject) in &subjects {
             assert!(Scene::new(subject).is_some(), "example {i}");
         }
@@ -276,7 +280,7 @@ mod tests {
     fn sheet() {
         let path = std::env::var("ASTRA_SHEET").expect("a file name");
         let (width, height) = SIZE;
-        let mut image = vec![0u8; width * 3 * height * 2 * 3];
+        let mut image = vec![0u8; width * 3 * height * 3 * 3];
         for (i, subject) in subjects(&[]) {
             let pixels = Scene::new(&subject).expect("a terrain").pixels();
             for (k, c) in pixels.iter().enumerate() {
@@ -289,7 +293,7 @@ mod tests {
             }
         }
         let file = std::fs::File::create(path).unwrap();
-        let mut png = png::Encoder::new(file, (width * 3) as u32, (height * 2) as u32);
+        let mut png = png::Encoder::new(file, (width * 3) as u32, (height * 3) as u32);
         png.set_color(png::ColorType::Rgb);
         let mut writer = png.write_header().unwrap();
         writer.write_image_data(&image).unwrap();

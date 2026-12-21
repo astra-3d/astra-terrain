@@ -1,7 +1,11 @@
 //! What a new node starts with. Values of the hydraulic nodes are those the reference
 //! capture shows; the others are chosen so that a node shows its effect at once.
 use super::library::Kind;
-use super::nodes::{Setting, texture::LAND};
+use super::nodes::{
+    Setting,
+    texture::LAND,
+    world::{REGIONS, first_sketch},
+};
 use std::ops::RangeInclusive;
 
 /// Default, range and decimals of a number.
@@ -16,6 +20,18 @@ pub fn number(node: &str, kind: Kind, name: &str) -> (f64, RangeInclusive<f64>, 
     }
     let degrees = |default: f64| (default, -180.0..=180., 0);
     let (default, range) = match (node, name) {
+        // The layout of the world.
+        ("WorldSketch", "Sea Level") => (0.15, 0.0..=0.6),
+        ("WorldSketch", "Mountain Height") => (0.8, 0.0..=1.),
+        ("WorldSketch", "Hill Height") => (0.3, 0.0..=1.),
+        ("WorldSketch", "Spatial Frequency") => (6., 0.5..=32.),
+        ("RegionMap", "Spatial Frequency") => (4., 0.5..=32.),
+        ("RegionMap", "Border Width") => (0.03, 0.001..=0.3),
+        ("RegionBlend", "Strength") => (0.3, 0.0..=2.),
+        ("RegionBlend", "Blend Width") => (0.03, 0.0..=0.2),
+        ("RegionBlend", "Height Influence") => (0.3, 0.0..=1.),
+        ("RegionMask", "Edge Softness") => (0.01, 0.0..=0.2),
+
         // Hydraulic nodes.
         (_, "Particle Density") => (0.5, 0.0..=4.),
         (_, "Sediment Capacity") => (5., 0.0..=40.),
@@ -375,6 +391,7 @@ fn integer(node: &str, name: &str) -> (f64, RangeInclusive<f64>) {
             | "WaveletNoise" | "StrataCells",
             "Octaves",
         ) => (4., 1.0..=12.),
+        ("RegionMask", "Region") => (1., 1.0..=REGIONS as f64),
         (_, "Octaves") => (8., 1.0..=12.),
         (_, "Propagation Direction (D8)") => (0., 0.0..=7.),
         ("CloudLattice", "npoints") => (64., 1.0..=4096.),
@@ -441,8 +458,15 @@ pub fn setting(node: &str, kind: Kind, name: &str) -> Setting {
                 [0.6, 0.6, 1.],
                 [0.85, 0.2, 1.],
             ],
+            "RegionMap" => vec![
+                [0.3, 0.28, 1.],
+                [0.72, 0.36, 1.],
+                [0.34, 0.68, 1.],
+                [0.72, 0.74, 1.],
+            ],
             _ => vec![[0.3, 0.3, 1.], [0.7, 0.4, 1.], [0.45, 0.75, 1.]],
         }),
+        Kind::Canvas if node == "WorldSketch" => Setting::Canvas(first_sketch(CANVAS).into()),
         Kind::Canvas => Setting::Canvas(super::field::Field::constant(CANVAS, 0.).into()),
         Kind::Gradient => Setting::Gradient(LAND.to_vec()),
         Kind::Color => Setting::Color([0.62, 0.45, 0.29, 1.]),
@@ -514,6 +538,7 @@ fn flag(node: &str, name: &str) -> bool {
             | ("Rift", "Scale Radius with Depth")
             | ("ExportTiled", "Overlapping Edges")
             | ("ExportNormalMap", "16bit")
+            | ("ExportAsset", "Real Size in Metres")
             | ("Rotate", "zoom_in")
     )
 }

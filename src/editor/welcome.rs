@@ -94,8 +94,9 @@ const SIDE: f32 = 364.;
 const TITLE: f32 = 30.;
 const HEAD: f32 = 98.;
 const FOOT: f32 = 48.;
-const CARD: Size = Size::new(248., 164.);
-const PICTURE: f32 = 124.;
+/// Four cards in a row.
+const CARD: Size = Size::new(183., 132.);
+const PICTURE: f32 = 91.;
 
 /// What the button at the bottom opens.
 #[derive(Clone, Copy, PartialEq)]
@@ -420,8 +421,8 @@ fn content(
     for i in 0..EXAMPLES.len() {
         content = content.at(
             move |r| {
-                let x = r.x() + SIDE + 20. + (i % 3) as f32 * (CARD.width + 16.);
-                let y = r.y() + 122. + (i / 3) as f32 * (CARD.height + 20.);
+                let x = r.x() + SIDE + 20. + (i % 4) as f32 * (CARD.width + 16.);
+                let y = r.y() + 122. + (i / 4) as f32 * (CARD.height + 20.);
                 Rect::from_xywh(x, y, CARD.width, CARD.height)
             },
             card(i, choice, gallery, start.clone()),
@@ -520,7 +521,14 @@ fn card(
             let (icon, accent) = node_look(example.keys[0]);
             let ink = if state.on { pen.bright() } else { pen.ink() };
             pen.icon(icon, r.x() + 16., y, 16., accent);
-            pen.text(r.x() + 32., y, example.name, Face::Button, ink);
+            pen.fit(
+                r.x() + 32.,
+                y,
+                r.width() - if state.on { 60. } else { 38. },
+                example.name,
+                Face::Button,
+                ink,
+            );
             if state.on {
                 pen.icon(icons::CHECK, r.max.x - 15., y, 16., t.accent_text);
             }

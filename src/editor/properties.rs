@@ -8,7 +8,7 @@ use super::nodes;
 use super::parts::{Look, Paint, Pinned, Pins, Press, button};
 use super::{Panels, close_button, eval, hold_button, icons, node_look};
 use astra::layout::{Align, SizeHint};
-use astra::reactive::{Signal, memo, signal, untrack};
+use astra::reactive::{Memo, Signal, memo, signal, untrack};
 use astra::render::{Border, GpuLayer};
 use astra::ui::{Element, EventCx, MeasureCx, PaintCx, Role, Widget};
 use astra::widgets::{
@@ -261,9 +261,10 @@ fn sheet(
         let open = filter.on() || !filter.folds.contains(title);
         out.push(section_head(title, open, folded, sizes));
         if open {
-            let rows = items
-                .into_iter()
-                .map(|(kind, name, control)| row(spec.name, kind, name, control, settings, sizes));
+            let rows = items.into_iter().map(|(kind, name, control)| {
+                let size = hint(document, spec.name, kind, name, control);
+                row(spec.name, kind, name, control, settings, (sizes, size))
+            });
             out.push(
                 Flex::column()
                     .cross_align(Align::Fill)
@@ -445,7 +446,7 @@ fn line(
     editor: Element,
     trailing: f32,
     settings: &Rc<Settings>,
-    sizes: Sizes,
+    (sizes, hint): (Sizes, Hint),
 ) -> Pinned {
     let back = settings.clone();
     let differs = {
@@ -467,7 +468,17 @@ fn line(
                     (14., Face::Ui)
                 };
                 let room = x - r.x() - inset - 6.;
-                pen.fit(r.x() + inset, r.center().y, room, &label(name), face, ink);
+                let y = r.center().y;
+                let name = label(name);
+                let wide = pen.width(&name, face);
+                pen.fit(r.x() + inset, y, room, &name, face, ink);
+                // What the number means in the world, if there is room for it.
+                if let Some(text) = hint.and_then(|h| h.get())
+                    && wide + 8. + pen.width(&text, Face::Small) <= room
+                {
+                    let dim = pen.dim();
+                    pen.text_at(At::End, x - 8., y, &text, Face::Small, dim);
+                }
             }),
         )
         .at(
@@ -498,6 +509,23 @@ fn line(
             .disabled(memo(move || !differs.get())),
         )
 }
+/// A setting's size in the world, for numbers that have one.
+type Hint = Option<Memo<Option<String>>>;
+fn hint(
+    document: Document,
+    node: &'static str,
+    kind: Kind,
+    name: &'static str,
+    control: Control,
+) -> Hint {
+    let Control::Number(value) = control else {
+        return None;
+    };
+    untrack(|| document.world().measure(node, kind, name, value.get()))?;
+    Some(memo(move || {
+        document.world().measure(node, kind, name, value.get())
+    }))
+}
 /// Names from the library read like words.
 fn label(name: &str) -> String {
     let words = name.replace('_', " ");
@@ -506,6 +534,21 @@ fn label(name: &str) -> String {
     first.unwrap_or_default() + letters.as_str()
 }
 
+/// An editor for places on the map, which is square, below its caption.
+fn on_map(editor: impl Into<Element>, sizes: Sizes) -> Element {
+    const CAPTION: f32 = 22.;
+    let side = if sizes.compact { 260. } else { 304. };
+    Pins::layout()
+        .height(side + CAPTION)
+        .at(
+            |r| {
+                let width = r.width().min(r.height() - CAPTION);
+                Rect::from_xywh(r.center().x - width / 2., r.y(), width, width + CAPTION)
+            },
+            editor,
+        )
+        .build()
+}
 /// An editor that needs the whole width.
 fn block(editor: impl Into<Element>) -> Element {
     Flex::column()
@@ -520,7 +563,7 @@ fn row(
     name: &'static str,
     control: Control,
     settings: &Rc<Settings>,
-    sizes: Sizes,
+    sizes: (Sizes, Hint),
 ) -> Element {
     let line = |editor: Element| line(name, editor, 0., settings, sizes).build();
     match control {
@@ -550,7 +593,7 @@ fn row(
             )
         }
         Control::Place(at) => block(XYPad::new(name, at)),
-        Control::Points(points) => block(PointEditor::new(name, points)),
+        Control::Points(points) => block(on_map(PointEditor::new(name, points), sizes.0)),
         Control::Curve(curve) => block(CurveEditor::new(name, curve)),
         Control::Color(color) => block(ColorPicker::new(name, color)),
         Control::Gradient(gradient) => {
@@ -561,12 +604,22 @@ fn row(
             ]))
         }
         Control::Canvas(strokes) => {
-            let brush = signal(0.6);
+            let (brush, size) = (signal(0.6), signal(3.));
             block(
                 Flex::column().cross_align(Align::Fill).spacing(4.).with([
-                    ArrayEditor::new(name, strokes).brush(brush).into(),
+                    on_map(
+                        ArrayEditor::new(name, strokes)
+                            .brush(brush)
+                            .brush_size(size)
+                            .square(),
+                        sizes.0,
+                    ),
                     Slider::new("Brush height", brush, 0.0..=1.)
                         .precision(2)
+                        .into(),
+                    Slider::new("Brush size", size, 1.0..=12.)
+                        .precision(0)
+                        .step(1.)
                         .into(),
                     Button::new("Clear", move || {
                         strokes.update(|s| s.as_flattened_mut().fill(0.))
@@ -619,7 +672,7 @@ fn seed(
     value: Signal<f64>,
     range: std::ops::RangeInclusive<f64>,
     settings: &Rc<Settings>,
-    sizes: Sizes,
+    sizes: (Sizes, Hint),
 ) -> Element {
     let field = NumberField::new(name, value, range)
         .precision(0)

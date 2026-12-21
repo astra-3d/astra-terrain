@@ -55,7 +55,7 @@ fn port_type(letter: &str) -> &'static str {
     }
 }
 
-/// Every node, sorted by category.
+/// Every node by category: what lays out a world first, then all others by name.
 pub fn specs() -> &'static [Spec] {
     static SPECS: OnceLock<Vec<Spec>> = OnceLock::new();
     SPECS.get_or_init(|| include_str!("library.txt").lines().map(parse).collect())

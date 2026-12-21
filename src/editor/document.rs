@@ -4,6 +4,7 @@ use super::eval::{Job, Results, Step};
 use super::field::{Field, Value};
 use super::library::{self, Kind, specs};
 use super::nodes::Setting;
+use super::units::World;
 use astra::canvas::{Camera, Selection};
 use astra::nodegraph::{Comment, Edit, Fragment, Graph, Group, Link, Node, Port, Route, Socket};
 use astra::reactive::{Scope, Signal, batch, effect, signal, untrack};
@@ -377,6 +378,9 @@ pub struct Document {
     pub view: Signal<Option<(Rect, Camera)>>,
     /// Index into [`RESOLUTIONS`].
     pub resolution: Signal<usize>,
+    /// Edge of the map in kilometres, and metres from height 0 to 1: a [`World`].
+    pub size: Signal<f64>,
+    pub peak: Signal<f64>,
     /// The node the viewer stays with, and the node it shows.
     pub pinned: Signal<Option<u64>>,
     pub shown: Signal<Option<u64>>,
@@ -466,6 +470,8 @@ pub struct Example {
     selected: u64,
     /// The node the viewer stays with.
     shown: u64,
+    /// Its size in kilometres and its height in metres.
+    world: (f64, f64),
 }
 const EROSION: Example = Example {
     name: "Hydraulic erosion",
@@ -487,6 +493,7 @@ const EROSION: Example = Example {
     groups: &[("Hydraulic erosion", &[1, 2])],
     selected: 1,
     shown: 3,
+    world: (4., 900.),
 };
 const TEXTURED: Example = Example {
     name: "Textured mountain with a lake",
@@ -526,6 +533,7 @@ const TEXTURED: Example = Example {
     groups: &[("Base terrain", &[0, 1]), ("Hydraulic erosion", &[3, 4])],
     selected: 3,
     shown: 7,
+    world: (4., 900.),
 };
 const DUNES: Example = Example {
     name: "Dunes",
@@ -552,6 +560,7 @@ const DUNES: Example = Example {
     groups: &[],
     selected: 2,
     shown: 3,
+    world: (4., 900.),
 };
 const RIVER: Example = Example {
     name: "River through the hills",
@@ -579,6 +588,7 @@ const RIVER: Example = Example {
     groups: &[("River bed", &[1, 2])],
     selected: 3,
     shown: 5,
+    world: (4., 900.),
 };
 const ROCKS: Example = Example {
     name: "Scattered rocks",
@@ -605,6 +615,7 @@ const ROCKS: Example = Example {
     groups: &[("Rocks", &[0, 1])],
     selected: 2,
     shown: 5,
+    world: (4., 900.),
 };
 const ISLAND: Example = Example {
     name: "Island",
@@ -628,9 +639,53 @@ const ISLAND: Example = Example {
     groups: &[],
     selected: 1,
     shown: 3,
+    world: (4., 900.),
+};
+const WORLD: Example = Example {
+    name: "Open world",
+    about: "A painted continent with four regions, each with a terrain of its own, in one sea.",
+    keys: ["WorldSketch", "RegionBlend"],
+    nodes: &[
+        ("WorldSketch", 16., 64.),
+        ("RegionMap", 16., 272.),
+        ("NoiseRidged", 16., 480.),
+        ("NoiseFbm", 16., 672.),
+        ("BasaltField", 272., 480.),
+        ("Badlands", 272., 672.),
+        ("RegionBlend", 560., 208.),
+        ("HydraulicStreamLog", 832., 208.),
+        ("FloodingUniformLevel", 1088., 64.),
+        ("ColorizeGradient", 1088., 304.),
+        ("Preview", 1344., 176.),
+    ],
+    links: &[
+        (0, "elevation", 6, "background"),
+        (0, "land_mask", 6, "mask"),
+        (1, "regions", 6, "regions"),
+        (2, "output", 6, "region 1"),
+        (3, "output", 6, "region 2"),
+        (4, "out", 6, "region 3"),
+        (5, "out", 6, "region 4"),
+        (6, "output", 7, "input"),
+        (7, "output", 8, "input"),
+        (7, "output", 9, "level"),
+        (7, "output", 10, "elevation"),
+        (8, "water_depth", 10, "water_depth"),
+        (9, "texture", 10, "texture"),
+    ],
+    routes: &[],
+    values: &[
+        (2, "Spatial Frequency", 8.0),
+        (3, "Spatial Frequency", 5.0),
+        (8, "Elevation", 0.15),
+    ],
+    groups: &[("World", &[0, 1]), ("Regions", &[2, 3, 4, 5])],
+    selected: 0,
+    shown: 10,
+    world: (8., 1600.),
 };
 /// All examples, in the order the welcome window shows them.
-pub const EXAMPLES: [Example; 6] = [EROSION, TEXTURED, DUNES, RIVER, ROCKS, ISLAND];
+pub const EXAMPLES: [Example; 7] = [EROSION, TEXTURED, DUNES, RIVER, ROCKS, ISLAND, WORLD];
 
 impl Document {
     pub fn new() -> Self {
@@ -649,6 +704,8 @@ impl Document {
             straight: signal(false),
             view: signal(None),
             resolution: signal(1),
+            size: signal(World::default().size),
+            peak: signal(World::default().height),
             pinned: signal(None),
             shown: signal(None),
             held: signal(None),
@@ -699,6 +756,16 @@ impl Document {
         document
     }
 
+    pub fn world(self) -> World {
+        World {
+            size: self.size.get(),
+            height: self.peak.get(),
+        }
+    }
+    fn set_world(self, world: World) {
+        self.size.set_if_changed(world.size);
+        self.peak.set_if_changed(world.height);
+    }
     fn selected(self) -> Option<u64> {
         let graph = self.graph.get();
         self.selection
@@ -753,6 +820,8 @@ impl Document {
         let selected = [example.selected].into();
         self.open(vec![Sheet::new(MAIN, graph, selected)]);
         self.project.set(example.name.into());
+        let (size, height) = example.world;
+        self.set_world(World { size, height });
         self.pinned.set(Some(example.shown));
         for &(node, name, value) in example.values {
             let settings = self.settings(node as u64).expect("just added");
@@ -775,6 +844,7 @@ impl Document {
             for sheet in &sheets {
                 self.add_settings(sheet.graph.nodes());
             }
+            self.set_world(World::default());
             self.project.set(UNTITLED.into());
             self.file.set(None);
             self.sheet.set(0);
@@ -956,6 +1026,7 @@ impl Document {
             round: self.round.get(),
             export: self.export.get(),
             project: self.project.get(),
+            world: self.world(),
         }
     }
 
@@ -1270,9 +1341,9 @@ impl Document {
         self.selection.set(everything(&self.graph.get_untracked()));
     }
 
-    /// All graphs and their settings as text.
+    /// The size of the world, then all graphs and their settings as text.
     pub fn to_text(self) -> String {
-        let mut out = String::new();
+        let mut out = untrack(|| self.world()).to_text();
         let graphs = untrack(|| self.graphs());
         let names = untrack(|| self.sheet_names());
         for (graph, name) in graphs.iter().zip(names) {
@@ -1294,6 +1365,11 @@ impl Document {
         let mut sheets = Vec::new();
         let mut known = HashSet::new();
         let mut lines = text.lines().peekable();
+        // Projects from before maps had a size do not say it.
+        let world = lines.peek().and_then(|l| World::parse(l));
+        if world.is_some() {
+            lines.next();
+        }
         while let Some(line) = lines.next() {
             let name = line
                 .strip_prefix("[[")
@@ -1322,6 +1398,7 @@ impl Document {
             return Err(FOREIGN);
         }
         self.open(sheets);
+        self.set_world(world.unwrap_or_default());
         let mut node: Option<Rc<Settings>> = None;
         for line in text.lines() {
             let header = line.strip_prefix('[').and_then(|l| l.strip_suffix(']'));
@@ -1441,6 +1518,8 @@ mod tests {
             _ => panic!("no level"),
         };
         level(document).set(0.42);
+        document.size.set(12.5);
+        document.peak.set(2000.);
         document.add_sheet();
         document.rename_sheet("small [one]");
         document.add(library::find("Brush").unwrap(), Point::ZERO);
@@ -1460,6 +1539,10 @@ mod tests {
         assert_eq!(opened.job().steps.len(), 2);
         assert_eq!(opened.job(), document.job());
         assert!(opened.read_text("hello").is_err());
+        // Without the first line it is a project from before there were sizes.
+        let old = text.split_once('\n').unwrap().1;
+        opened.read_text(old).unwrap();
+        assert_eq!(opened.world(), World::default());
     }
 
     /// Points on the way of a link go with both of its nodes, are saved, and leave with it.

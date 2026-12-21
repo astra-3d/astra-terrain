@@ -17,7 +17,7 @@ pub struct Category {
     pub title: Color,
 }
 macro_rules! categories { ($($name:literal $icon:ident $accent:literal $title:literal;)*) => {
-    pub const CATEGORIES: [Category; 14] = [$(Category {
+    pub const CATEGORIES: [Category; 15] = [$(Category {
         name: $name,
         icon: icons::$icon,
         accent: Color::from_hex($accent),
@@ -39,6 +39,7 @@ categories! {
     "Routing" ROUTE 0x89ABD0 0x39587A;
     "Terrain Features" HILLS 0xBACE80 0x57653B;
     "Texture" PALETTE 0xEF93BB 0x8A3D61;
+    "World" GLOBE 0xF2A08E 0x8F4434;
 }
 /// The category a path such as `Erosion/Hydraulic` is in.
 pub fn category(path: &str) -> &'static Category {
@@ -274,6 +275,13 @@ impl<'a, 'b> Pen<'a, 'b> {
             self.cx.list().text(Point::new(x, y), &layout, color);
         }
         layout.size().height
+    }
+    /// How wide a text is.
+    pub fn width(&mut self, text: &str, face: Face) -> f32 {
+        let style = face.style(&self.styles);
+        let cache = self.texts.at(self.next);
+        self.next += 1;
+        cache.get(self.cx.fonts(), text, &style).size().width
     }
     fn write(
         &mut self,

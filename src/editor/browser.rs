@@ -690,7 +690,8 @@ const ARROWS: [NamedKey; 4] = [
     NamedKey::ArrowRight,
 ];
 /// The categories that are open at first.
-const OPEN: [&str; 6] = [
+const OPEN: [&str; 7] = [
+    "World",
     "Boundaries",
     "Debug",
     "Erosion",
@@ -931,7 +932,7 @@ mod tests {
         let rows = rows(&open, "", 248., WIDE);
         let at = |item: &Item| rows.iter().find(|(i, _)| i == item).map(|(_, r)| *r);
         // Measured from the specification, whose list starts at 150.
-        let first = at(&Item::Head("Boundaries", 4)).unwrap();
+        let first = at(&Item::Head("World", 4)).unwrap();
         assert_eq!((first.x(), first.y(), first.width()), (4., 0., 239.));
         // Two columns of the same width, up to the scroll bar.
         let left = at(&Item::Node(find("Bulkify").unwrap())).unwrap();
@@ -943,7 +944,7 @@ mod tests {
             rows.iter()
                 .filter(|(i, _)| matches!(i, Item::Head(..)))
                 .count(),
-            18
+            19
         );
         for pair in rows.windows(2) {
             assert!(!pair[0].1.overlaps(pair[1].1));
@@ -1029,11 +1030,11 @@ mod tests {
         ui.frame(Duration::from_millis(10));
         assert_eq!(shown(), None);
         ui.frame(wait);
-        assert_eq!(shown(), Some("Bulkify"));
+        assert_eq!(shown(), Some("WorldSketch"));
         assert!(shared.peek.get_untracked().unwrap().picture.is_some());
         // The next one follows without a wait.
         ui.handle_input(InputEvent::PointerMove(Point::new(180., 130.)));
-        assert_eq!(shown(), Some("Falloff"));
+        assert_eq!(shown(), Some("RegionMap"));
         ui.handle_input(InputEvent::PointerLeave);
         assert_eq!(shown(), None);
         // Once it is quiet, nothing asks for more frames.
@@ -1048,7 +1049,7 @@ mod tests {
         let heads = |ui: &Ui| {
             let tree = ui.access_tree();
             let label = |name: &str| tree.nodes.iter().any(|n| n.label.as_deref() == Some(name));
-            (label("Boundaries"), label("Falloff"))
+            (label("World"), label("RegionMask"))
         };
         ui.handle_input(InputEvent::PointerMove(Point::new(50., 300.)));
         let delta = ScrollDelta::Pixels { x: 0., y: -60. };

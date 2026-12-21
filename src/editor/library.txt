@@ -1,3 +1,7 @@
+World|WorldSketch||h:elevation,h:water_depth,h:land_mask,h:mountain_mask|a:Sketch,f:Sea Level,f:Coast Detail,f:Mountain Height,f:Hill Height,w:Spatial Frequency,i:Octaves,s:Seed
+World|RegionMap|c:centers|h:regions,h:borders,t:texture|q:Region Centers,f:Border Wander,w:Spatial Frequency,f:Border Width,s:Seed
+World|RegionBlend|h:regions,h:background,h:region 1,h:region 2,h:region 3,h:region 4,h:region 5,h:region 6,h:mask|h:output|e:Combine,f:Strength,f:Blend Width,f:Height Influence
+World|RegionMask|h:regions|h:mask|i:Region,f:Edge Softness
 Boundaries|Bulkify|h:input,h:dx,h:dy|h:output|f:amplitude,e:bulk_type,v:center,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
 Boundaries|Falloff|h:input,h:dr|h:output|e:distance_function,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:strength
 Boundaries|SetBorders|h:input|h:output|f:radius,b:unique_border_value,f:value_east,f:value_north,f:value_south,f:value_west
@@ -26,7 +30,7 @@ Erosion/Stratify|StrataPlates|h:input,h:dx,h:dy,h:mask|h:output|i:Direction Coun
 Erosion/Stratify|StrataTerrace|h:input,h:noise,h:mask|h:output|f:Profile Gamma,f:Gamma Noise Influence,f:Number of Strata,b:Use Linear Terrace Profile,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed
 Erosion/Water|CoastalErosionDiffusion|h:elevation_in,h:water_depth_in,h:mask|h:elevation,h:water_depth,h:water_mask|f:Additional Depth,i:Iterations
 Erosion/Water|CoastalErosionProfile|h:noise,h:elevation_in,h:water_depth_in,h:mask|h:elevation,h:water_depth,h:scarp_mask,h:shore_mask|b:Enable Shore Smoothing,b:Noise,f:Noise Frequency,f:Noise Amplitude,e:Noise Type,s:Noise Seed,f:Noise Smoothness,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,i:Iterations,f:Scarp Extent,f:Scarp Mask Transition,f:Ground Shore Width,f:Water Shore Width Ratio,f:Shore Slope,b:Solid Shore Mask
-Export|ExportAsset|h:elevation,t:texture,t:normal map details,h:mask||b:Add Project Name as Prefix,b:Auto Export on Node Update,e:Blending Method,f:Normal Map Scale,f:Elevation Scale,e:Export Format,p:File,f:Max Error,e:Mesh Type
+Export|ExportAsset|h:elevation,t:texture,t:normal map details,h:mask||b:Add Project Name as Prefix,b:Auto Export on Node Update,e:Blending Method,f:Normal Map Scale,b:Real Size in Metres,f:Elevation Scale,e:Export Format,p:File,f:Max Error,e:Mesh Type
 Export|ExportCloud|c:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportCloudToPly|c:cloud,v:point_data1,v:point_data2,v:point_data3||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin
 Export|ExportHeightmap|h:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Force Export Shape,e:File Format

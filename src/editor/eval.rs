@@ -2,6 +2,7 @@
 use super::field::Value;
 use super::library::specs;
 use super::nodes::{self, Node, Setting, files, texture};
+use super::units::World;
 use astra::{Color, render::GpuLayer};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -29,6 +30,8 @@ pub struct Job {
     pub export: u64,
     /// The name that export nodes can put in front of theirs.
     pub project: String,
+    /// The size of the map, for the files.
+    pub world: World,
 }
 
 #[derive(Clone)]
@@ -165,6 +168,11 @@ fn run(
         let spec = &specs()[step.spec];
         let mut hasher = DefaultHasher::new();
         (step.spec, n).hash(&mut hasher);
+        if spec.name.starts_with("Export") {
+            // Files change with the size of the world, heights do not.
+            let World { size, height } = job.world;
+            (size.to_bits(), height.to_bits()).hash(&mut hasher);
+        }
         for (name, value) in &step.settings {
             hash_setting(value, &mut hasher);
             if let ("File", Setting::Text(path)) = (*name, value) {
@@ -230,9 +238,15 @@ fn run(
             && spec.name.starts_with("Export")
             && (all || fresh && node.on("Auto Export on Node Update"))
         {
-            notes.push(
-                files::export(&node, &job.project).map(|path| format!("Wrote {}", path.display())),
-            );
+            notes.push(files::export(&node, &job.project, job.world).map(|path| {
+                let wrote = format!("Wrote {}", path.display());
+                match (spec.name, node.height("input")) {
+                    ("ExportHeightmap" | "ExportTiled", Some(h)) => {
+                        format!("{wrote}: {}", job.world.span(h))
+                    }
+                    _ => wrote,
+                }
+            }));
         }
         kept.insert(key, computed.clone());
         results.insert(step.id, computed);
@@ -325,6 +339,9 @@ mod tests {
                 Field::generate(9, |x, y| (1. - (x - 0.5).hypot(y - 0.4) * 2.).max(0.)).into(),
             ),
             "vector" => Value::Vector(vec![0.1, 0.5, 0.9, i as f32].into()),
+            _ if name == "regions" => {
+                Field::generate(n, |x, _| ((x * 6.).floor() + 1.).min(6.) / 6.).into()
+            }
             _ => patterns_sample(n, i as u32 + 1),
         }
     }
@@ -680,7 +697,8 @@ mod tests {
             let prefix = ("Add Project Name as Prefix", Setting::Flag(true));
             let all = with(out, &folder.join(out.name), &[prefix]);
             let inputs = [Some(value.clone())];
-            let path = files::export(&Node::new(out, &all, &inputs, n), "dunes").unwrap();
+            let path = files::export(&Node::new(out, &all, &inputs, n), "dunes", World::default())
+                .unwrap();
             let expected = folder.join(format!("dunes_{}.{end}", out.name));
             assert_eq!(path, expected);
             let all = with(back, &path, &[]);
@@ -720,12 +738,16 @@ mod tests {
                     ("Mesh Type", Setting::Choice(format % 2)),
                 ];
                 let all = with(spec, &folder.join(format!("{name}{format}")), &more);
-                let path = files::export(&Node::new(spec, &all, &inputs, n), "p").unwrap();
+                let path = files::export(&Node::new(spec, &all, &inputs, n), "p", World::default())
+                    .unwrap();
                 assert!(std::fs::metadata(path).unwrap().len() > 60, "{name}");
             }
             let all = settings(spec);
             let node = Node::new(spec, &all, &inputs, n);
-            assert!(files::export(&node, "p").is_err(), "no file chosen");
+            assert!(
+                files::export(&node, "p", World::default()).is_err(),
+                "no file chosen"
+            );
         }
         std::fs::remove_dir_all(&folder).unwrap();
     }

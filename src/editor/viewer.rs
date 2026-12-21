@@ -250,7 +250,8 @@ pub fn viewer(document: Document, options: Options) -> Element {
                 },
                 map: (o.flat.get()).then(|| (o.map.get(), o.palette.get(), o.relief.get())),
                 eye: o.eye.get(),
-                height: o.height.get() as f32 * 0.45,
+                // The map is 2 wide here.
+                height: o.height.get() as f32 * document.world().relief() * 2.,
                 fov: (o.fov.get() as f32).to_radians(),
                 sun: [sa * ce, se, ca * ce],
                 shadows: o.shadows.get(),

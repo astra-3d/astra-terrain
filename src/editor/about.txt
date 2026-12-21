@@ -1,3 +1,7 @@
+WorldSketch|Turns a rough painting into a continent. Dark is sea, grey is lowland and bright is mountains; the node adds coasts, hills and ridges.
+RegionMap|Divides the map into up to six regions around the centres you place, with borders that wander.
+RegionBlend|Gives each region a terrain of its own and joins them without a step. Regions with nothing connected keep the background.
+RegionMask|Selects one region, for every node that takes a mask.
 Bulkify|Combines the terrain with one large hill, so that it gains bulk around a centre.
 Falloff|Lowers the terrain towards the border of the map.
 SetBorders|Brings the four borders to the heights you choose, over a soft margin.
@@ -26,7 +30,7 @@ StrataPlates|Tilts the layers of rock in plates.
 StrataTerrace|Cuts terraces into the terrain.
 CoastalErosionDiffusion|Softens the coast around the water level.
 CoastalErosionProfile|Gives the coast a beach below the water level and a cliff above it.
-ExportAsset|Writes the terrain as a 3D model with its texture.
+ExportAsset|Writes the terrain as a 3D model with its texture, in metres or in a unit square.
 ExportCloud|Writes the points of a cloud to a CSV file.
 ExportCloudToPly|Writes the points of a cloud to a PLY file.
 ExportHeightmap|Writes a heightmap as a picture or as raw numbers.

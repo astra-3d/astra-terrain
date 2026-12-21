@@ -3,11 +3,12 @@ use super::design::{At, Face, PINS, ROOMY};
 use super::document::{Document, EXAMPLES, RESOLUTIONS};
 use super::field::Value;
 use super::parts::{Look, Paint, Pins, Press, button};
+use super::units::{HEIGHTS, SIZES, length};
 use super::{Panels, add_node, file, icons, open_project, save, save_as, welcome};
 use astra::nodegraph::Edit;
 use astra::reactive::{Signal, memo, untrack};
 use astra::ui::{Element, EventCx};
-use astra::widgets::{Dialog, Dropdown, Icon, Menu, MenuEntry, TitleBar};
+use astra::widgets::{Dialog, Dropdown, Icon, Menu, MenuEntry, NumberField, TitleBar, Tooltip};
 use astra::{FileDialogMode, Rect, Size};
 
 /// `Ctrl` or `⌘` with a key, as the platform writes it.
@@ -209,10 +210,34 @@ fn export(cx: &mut EventCx<'_>, document: Document) {
     };
     if let Some(path) = cx.pick_path(&request) {
         match field.write_png(&path) {
-            Ok(()) => document.status.set(format!("Wrote {}", path.display())),
+            Ok(()) => {
+                let span = untrack(|| document.world()).span(field);
+                document
+                    .status
+                    .set(format!("Wrote {}: {span}", path.display()));
+            }
             Err(e) => Dialog::error(cx, &e),
         }
     }
+}
+
+/// Where the size of the world is in the toolbar: its left edge, and the widths of the two
+/// fields. `None` where there is no room for it.
+fn world_spots(r: Rect) -> Option<(f32, f32)> {
+    match r.width() {
+        w if w >= ROOMY => Some((r.max.x - 590., 76.)),
+        w if w >= 880. => Some((r.max.x - 434., 66.)),
+        _ => None,
+    }
+}
+/// The fields for the size and the height.
+fn world_field(r: Rect, second: bool) -> Rect {
+    let Some((x, w)) = world_spots(r) else {
+        return Rect::from_xywh(r.max.x, r.y(), 0., 0.);
+    };
+    let first = x + if r.width() < ROOMY { 24. } else { 66. };
+    let x = if second { first + w + 32. } else { first };
+    Rect::from_xywh(x, r.center().y - 12., w, 24.)
 }
 
 /// Where the tools of the toolbar are, from its left edge: five plain ones, the main one and
@@ -254,6 +279,15 @@ pub fn toolbar(document: Document) -> Element {
             } else {
                 pen.icon(icons::SQUARE, x - 96., y, 16., dim);
                 pen.text(x - 80., y, "Resolution", Face::Button, ink);
+            }
+            if let Some((x, _)) = world_spots(r) {
+                pen.icon(icons::GLOBE, x + 8., y, 16., dim);
+                if r.width() >= ROOMY {
+                    pen.text(x + 24., y, "World", Face::Button, ink);
+                }
+                let tall = world_field(r, true);
+                pen.icon(icons::HEIGHT, tall.x() - 14., y, 16., dim);
+                pen.separator(tall.max.x + 12., y, 24.);
             }
             let (field, edge) = (pen.tones.recess, pen.styles.palette.field_border);
             pen.frame(Rect::from_xywh(x, y - 13., 180., 26.), 3., field, edge);
@@ -337,6 +371,25 @@ pub fn toolbar(document: Document) -> Element {
             tool.tip(),
         );
     }
+    let size = NumberField::new("World size", document.size, SIZES)
+        .precision(1)
+        .step(0.5)
+        .unit(" km")
+        .unlabelled();
+    let height = NumberField::new("World height", document.peak, HEIGHTS)
+        .precision(0)
+        .step(50.)
+        .unit(" m")
+        .unlabelled();
+    bar = bar
+        .at(
+            |r| world_field(r, false),
+            Tooltip::new("Length of an edge of the map").with(size),
+        )
+        .at(
+            |r| world_field(r, true),
+            Tooltip::new("Metres between the heights 0 and 1").with(height),
+        );
     for (i, (name, _)) in RESOLUTIONS.into_iter().enumerate() {
         let press = Press::new(
             format!("Resolution {name}"),
@@ -417,7 +470,7 @@ pub fn status_bar(document: Document) -> Element {
         let mut x = at(legend);
         for (i, (name, color)) in PINS.into_iter().enumerate() {
             let pitch = [96., 82., 68., 76., 76., 78.][i];
-            if x + pitch > r.max.x - 200. {
+            if x + pitch > r.max.x - 260. {
                 break;
             }
             pen.dot(x, y, 4., color);
@@ -425,18 +478,19 @@ pub fn status_bar(document: Document) -> Element {
             pen.text(x + 10., y, &name, Face::Small, ink);
             x += pitch;
         }
-        pen.icon(icons::GRAPH, r.max.x - 188., y, 16., dim);
+        pen.icon(icons::GRAPH, r.max.x - 248., y, 16., dim);
         let nodes = if count == 1 { "node" } else { "nodes" };
         pen.text(
-            r.max.x - 172.,
+            r.max.x - 232.,
             y,
             &format!("{count} {nodes}"),
             Face::Small,
             ink,
         );
-        pen.separator(r.max.x - 113., y, 12.);
+        pen.separator(r.max.x - 173., y, 12.);
         let side = RESOLUTIONS[document.resolution.get()].1;
-        let size = format!("{side} × {side}");
+        let apart = length(document.world().spacing(side));
+        let size = format!("{side} × {side}, every {apart}");
         pen.text_at(At::End, r.max.x - 16., y, &size, Face::Small, ink);
     })
 }
