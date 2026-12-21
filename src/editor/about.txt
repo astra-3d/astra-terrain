@@ -2,6 +2,10 @@ WorldSketch|Turns a rough painting into a continent. Dark is sea, grey is lowlan
 RegionMap|Divides the map into up to six regions around the centres you place, with borders that wander.
 RegionBlend|Gives each region a terrain of its own and joins them without a step. Regions with nothing connected keep the background.
 RegionMask|Selects one region, for every node that takes a mask.
+RiverNetwork|Finds where rain gathers and digs the largest rivers with their tributaries, down to the water or the edge of the map. The path is the largest one.
+PlaceSites|Finds places for towns: flat, dry, near water and apart from each other. The best place comes first and is the largest.
+FlattenSite|Levels the ground around each site, so that there is room to build.
+RoadNetwork|Connects all sites with roads that avoid steep ground and cross water only where a bridge is short enough. The path is the longest road.
 Bulkify|Combines the terrain with one large hill, so that it gains bulk around a centre.
 Falloff|Lowers the terrain towards the border of the map.
 SetBorders|Brings the four borders to the heights you choose, over a soft margin.

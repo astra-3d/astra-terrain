@@ -532,6 +532,7 @@ mod tests {
                         "elevation",
                         "path",
                         "cloud",
+                        "sites",
                         "water",
                         "source",
                         "target",

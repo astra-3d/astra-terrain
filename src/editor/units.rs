@@ -93,20 +93,23 @@ fn quantity(node: &str, kind: Kind, name: &str) -> Option<Quantity> {
         (
             _,
             "Blend Width" | "Border Width" | "Edge Softness" | "distance_min" | "distance_max"
-            | "Bed Half-Width",
+            | "Bed Half-Width" | "River Width" | "Minimum Distance" | "Edge Margin" | "Site Radius"
+            | "Road Width" | "Shoulder Width" | "Longest Bridge",
         )
+        | ("FlattenSite", "Falloff Width")
         | ("PathDig", "width" | "decay") => Quantity::Length,
         (
             _,
             "radius" | "Radius" | "Smoothing Radius" | "mask_radius" | "Deposition Radius"
             | "Gradient Radius" | "Curvature Radius" | "Inflation Radius" | "Crater Radius",
         ) => Quantity::Length,
-        (_, "Sea Level" | "Bed Depth") => Quantity::Height,
+        (_, "Sea Level" | "Bed Depth" | "River Depth") => Quantity::Height,
         ("FloodingUniformLevel", "Elevation")
         | ("ShiftElevation", "shift")
         | ("PathDig", "depth") => Quantity::Height,
         ("Thermal" | "ThermalScree" | "ValleyFill" | "ProjectTalus", "Slope")
         | ("FillTalus" | "Cone", "slope")
+        | ("PlaceSites", "Steepest Slope")
         | ("ThermalFlatten" | "Slope", "talus_global") => Quantity::Slope,
         _ => return None,
     })
@@ -174,6 +177,16 @@ mod tests {
             ("RegionMap", "Border Width"),
             ("RegionBlend", "Blend Width"),
             ("RegionMask", "Edge Softness"),
+            ("RiverNetwork", "River Width"),
+            ("RiverNetwork", "River Depth"),
+            ("PlaceSites", "Minimum Distance"),
+            ("PlaceSites", "Steepest Slope"),
+            ("PlaceSites", "Edge Margin"),
+            ("FlattenSite", "Site Radius"),
+            ("FlattenSite", "Falloff Width"),
+            ("RoadNetwork", "Road Width"),
+            ("RoadNetwork", "Shoulder Width"),
+            ("RoadNetwork", "Longest Bridge"),
         ] {
             assert!(named(node, name), "{node}: {name}");
         }

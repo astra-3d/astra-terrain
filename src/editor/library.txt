@@ -2,6 +2,10 @@ World|WorldSketch||h:elevation,h:water_depth,h:land_mask,h:mountain_mask|a:Sketc
 World|RegionMap|c:centers|h:regions,h:borders,t:texture|q:Region Centers,f:Border Wander,w:Spatial Frequency,f:Border Width,s:Seed
 World|RegionBlend|h:regions,h:background,h:region 1,h:region 2,h:region 3,h:region 4,h:region 5,h:region 6,h:mask|h:output|e:Combine,f:Strength,f:Blend Width,f:Height Influence
 World|RegionMask|h:regions|h:mask|i:Region,f:Edge Softness
+World|RiverNetwork|h:elevation,h:water_depth,h:moisture|h:elevation,h:water_depth,h:river_mask,p:path|i:River Count,f:Tributaries,f:River Width,f:River Depth,f:Valley Ratio,f:Meander,s:Seed
+World|PlaceSites|h:elevation,h:water_depth,h:mask|c:sites,h:suitability|i:Site Count,f:Minimum Distance,f:Steepest Slope,f:Water Attraction,r:Elevation Range,f:Edge Margin,s:Seed
+World|FlattenSite|h:input,c:sites,h:water_depth|h:output,h:mask|f:Site Radius,f:Size Variation,f:Falloff Width,f:Flatness,e:Level,f:Edge Roughness,s:Seed
+World|RoadNetwork|h:elevation,c:sites,h:water_depth,h:mask nogo|h:elevation,h:road_mask,h:bridge_mask,t:texture,p:path|f:Road Width,f:Shoulder Width,f:Slope Avoidance,f:Longest Bridge,f:Extra Connections,f:Grading
 Boundaries|Bulkify|h:input,h:dx,h:dy|h:output|f:amplitude,e:bulk_type,v:center,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
 Boundaries|Falloff|h:input,h:dr|h:output|e:distance_function,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:strength
 Boundaries|SetBorders|h:input|h:output|f:radius,b:unique_border_value,f:value_east,f:value_north,f:value_south,f:value_west

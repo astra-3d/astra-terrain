@@ -13,6 +13,7 @@ pub mod files;
 mod filters;
 mod geometry;
 mod landforms;
+mod network;
 mod patterns;
 pub mod texture;
 mod water;
@@ -371,6 +372,14 @@ fn mix_method(method: usize, a: f32, b: f32) -> f32 {
 pub fn compute(node: &Node<'_>) -> Vec<Option<Value>> {
     let sub = node.spec.category.split('/').nth(1).unwrap_or_default();
     let mut out = match (node.spec.group(), sub) {
+        ("World", _)
+            if matches!(
+                node.spec.name,
+                "RiverNetwork" | "PlaceSites" | "FlattenSite" | "RoadNetwork"
+            ) =>
+        {
+            network::compute(node)
+        }
         ("World", _) => world::compute(node),
         ("Boundaries" | "Filter", _) => filters::filter(node),
         ("Math", _) => filters::math(node),
@@ -480,6 +489,7 @@ pub fn options(node: &str, setting: &str) -> &'static [&'static str] {
         (_, "Values Kept" | "Clamp Mode" | "Curvature Clamp Mode") => KEPT,
         (_, "Curvature Type") => &features::CURVATURES,
         (_, "Local Metric") => &features::METRICS,
+        ("FlattenSite", _) => &["average height", "lowest height", "highest height"],
         ("RegionBlend", _) => &["add to the background", "replace the background"],
         ("MorphologicalOperators", _) => &features::MORPHOLOGY,
         ("CombineMask", _) => &["union", "intersection", "exclusion"],
