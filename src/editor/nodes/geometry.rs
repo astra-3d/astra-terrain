@@ -325,7 +325,7 @@ fn on_ground(points: &[[f32; 3]], ground: Option<&Field>) -> Points {
 
 /// Random points that keep a distance to all others. `gap` gives it for a place and a
 /// random number.
-fn darts(seed: u32, least: f32, gap: impl Fn(f32, f32, f32) -> f32) -> Points {
+pub fn darts(seed: u32, least: f32, gap: impl Fn(f32, f32, f32) -> f32) -> Points {
     let side = ((1. / least) as usize).clamp(1, 256);
     let mut squares: Vec<Vec<(f32, f32, f32)>> = vec![Vec::new(); side * side];
     let mut points = Vec::new();

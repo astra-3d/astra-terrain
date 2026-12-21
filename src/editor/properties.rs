@@ -580,9 +580,8 @@ fn row(
             let (kind, endings): (_, &[&str]) = match node {
                 "ExportAsset" => ("Mesh", &["obj", "stl", "ply"]),
                 "ExportCloudToPly" | "ExportPointsToPly" => ("Points", &["ply"]),
-                "ExportCloud" | "ExportPath" | "CloudFromCsv" | "PathFromCsv" => {
-                    ("Table", &["csv"])
-                }
+                "ExportCloud" | "ExportInstances" | "ExportPath" | "CloudFromCsv"
+                | "PathFromCsv" => ("Table", &["csv"]),
                 "ExportHeightmap" | "ImportHeightmap" => ("Heightmap", &["png", "raw", "r16"]),
                 _ => ("Image", &["png"]),
             };

@@ -6,6 +6,10 @@ World|RiverNetwork|h:elevation,h:water_depth,h:moisture|h:elevation,h:water_dept
 World|PlaceSites|h:elevation,h:water_depth,h:mask|c:sites,h:suitability|i:Site Count,f:Minimum Distance,f:Steepest Slope,f:Water Attraction,r:Elevation Range,f:Edge Margin,s:Seed
 World|FlattenSite|h:input,c:sites,h:water_depth|h:output,h:mask|f:Site Radius,f:Size Variation,f:Falloff Width,f:Flatness,e:Level,f:Edge Roughness,s:Seed
 World|RoadNetwork|h:elevation,c:sites,h:water_depth,h:mask nogo|h:elevation,h:road_mask,h:bridge_mask,t:texture,p:path|f:Road Width,f:Shoulder Width,f:Slope Avoidance,f:Longest Bridge,f:Extra Connections,f:Grading
+World|BiomeMap|h:elevation,h:water_depth,h:moisture|h:biomes,h:temperature,h:moisture,t:texture|f:Temperature,f:Height Cooling,f:Colder North,f:Moisture,f:Beach Width,f:Border Wander,s:Seed
+World|BiomeMask|h:biomes|h:mask|e:Biome,f:Edge Softness
+World|LayerWeights|h:elevation,h:water_depth,h:biomes|t:texture,h:grass,h:rock,h:sand,h:snow,t:splatmap|f:Rock Slope,f:Snow Line,f:Sand Width,f:Transition,f:Detail,s:Seed
+World|ScatterObjects|h:elevation,h:density,h:water_depth,h:mask avoid|c:cloud,h:coverage|f:Spacing,i:Most Objects,r:Size Range,f:Clumping,f:Steepest Slope,r:Elevation Range,f:Clearance,s:Seed
 Boundaries|Bulkify|h:input,h:dx,h:dy|h:output|f:amplitude,e:bulk_type,v:center,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
 Boundaries|Falloff|h:input,h:dr|h:output|e:distance_function,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:strength
 Boundaries|SetBorders|h:input|h:output|f:radius,b:unique_border_value,f:value_east,f:value_north,f:value_south,f:value_west
@@ -38,6 +42,7 @@ Export|ExportAsset|h:elevation,t:texture,t:normal map details,h:mask||b:Add Proj
 Export|ExportCloud|c:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportCloudToPly|c:cloud,v:point_data1,v:point_data2,v:point_data3||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin
 Export|ExportHeightmap|h:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Force Export Shape,e:File Format
+Export|ExportInstances|c:cloud,h:elevation||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Up Axis,b:Random Rotation,s:Seed
 Export|ExportNormalMap|h:input||b:16bit,b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportPath|p:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportPointsToPly|v:point_data1,v:point_data2,v:point_data3,v:x,v:y,v:z||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin

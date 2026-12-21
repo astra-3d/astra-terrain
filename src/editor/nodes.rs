@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+mod biomes;
 mod erosion;
 mod features;
 pub mod files;
@@ -380,6 +381,14 @@ pub fn compute(node: &Node<'_>) -> Vec<Option<Value>> {
         {
             network::compute(node)
         }
+        ("World", _)
+            if matches!(
+                node.spec.name,
+                "BiomeMap" | "BiomeMask" | "LayerWeights" | "ScatterObjects"
+            ) =>
+        {
+            biomes::compute(node)
+        }
         ("World", _) => world::compute(node),
         ("Boundaries" | "Filter", _) => filters::filter(node),
         ("Math", _) => filters::math(node),
@@ -489,6 +498,8 @@ pub fn options(node: &str, setting: &str) -> &'static [&'static str] {
         (_, "Values Kept" | "Clamp Mode" | "Curvature Clamp Mode") => KEPT,
         (_, "Curvature Type") => &features::CURVATURES,
         (_, "Local Metric") => &features::METRICS,
+        ("BiomeMask", _) => &biomes::BIOMES,
+        ("ExportInstances", _) => &["Y up (Unity, Godot)", "Z up (Unreal, Blender)"],
         ("FlattenSite", _) => &["average height", "lowest height", "highest height"],
         ("RegionBlend", _) => &["add to the background", "replace the background"],
         ("MorphologicalOperators", _) => &features::MORPHOLOGY,

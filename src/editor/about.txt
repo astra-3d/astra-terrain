@@ -6,6 +6,10 @@ RiverNetwork|Finds where rain gathers and digs the largest rivers with their tri
 PlaceSites|Finds places for towns: flat, dry, near water and apart from each other. The best place comes first and is the largest.
 FlattenSite|Levels the ground around each site, so that there is room to build.
 RoadNetwork|Connects all sites with roads that avoid steep ground and cross water only where a bridge is short enough. The path is the longest road.
+BiomeMap|Decides from height, water and rain what grows where: nine biomes from beach to snow, as numbers for BiomeMask and as colours.
+BiomeMask|Selects one biome, for every node that takes a mask.
+LayerWeights|Mixes four ground materials by slope, height and water. The splatmap has grass, rock, sand and snow in its red, green, blue and alpha.
+ScatterObjects|Spreads trees, rocks or anything else over the ground, away from water, steep slopes and what the mask keeps free. Each point has a size.
 Bulkify|Combines the terrain with one large hill, so that it gains bulk around a centre.
 Falloff|Lowers the terrain towards the border of the map.
 SetBorders|Brings the four borders to the heights you choose, over a soft margin.
@@ -38,6 +42,7 @@ ExportAsset|Writes the terrain as a 3D model with its texture, in metres or in a
 ExportCloud|Writes the points of a cloud to a CSV file.
 ExportCloudToPly|Writes the points of a cloud to a PLY file.
 ExportHeightmap|Writes a heightmap as a picture or as raw numbers.
+ExportInstances|Writes where each object stands to a CSV file, in metres, with its turn in degrees and its size. For game engines.
 ExportNormalMap|Writes the normal map of a heightmap as a picture.
 ExportPath|Writes the points of a path to a CSV file.
 ExportPointsToPly|Writes points given as lists of numbers, with up to three values each, to a PLY file.

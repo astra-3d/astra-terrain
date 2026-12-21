@@ -723,6 +723,7 @@ mod tests {
         for (name, choices) in [
             ("ExportAsset", 3),
             ("ExportTiled", 1),
+            ("ExportInstances", 1),
             ("ExportNormalMap", 1),
             ("ExportHeightmap", 3),
             ("ExportCloudToPly", 1),

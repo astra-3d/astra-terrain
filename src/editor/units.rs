@@ -94,22 +94,25 @@ fn quantity(node: &str, kind: Kind, name: &str) -> Option<Quantity> {
             _,
             "Blend Width" | "Border Width" | "Edge Softness" | "distance_min" | "distance_max"
             | "Bed Half-Width" | "River Width" | "Minimum Distance" | "Edge Margin" | "Site Radius"
-            | "Road Width" | "Shoulder Width" | "Longest Bridge",
+            | "Road Width" | "Shoulder Width" | "Longest Bridge" | "Beach Width" | "Sand Width"
+            | "Clearance",
         )
         | ("FlattenSite", "Falloff Width")
+        | ("ScatterObjects", "Spacing")
         | ("PathDig", "width" | "decay") => Quantity::Length,
         (
             _,
             "radius" | "Radius" | "Smoothing Radius" | "mask_radius" | "Deposition Radius"
             | "Gradient Radius" | "Curvature Radius" | "Inflation Radius" | "Crater Radius",
         ) => Quantity::Length,
-        (_, "Sea Level" | "Bed Depth" | "River Depth") => Quantity::Height,
+        (_, "Sea Level" | "Bed Depth" | "River Depth" | "Snow Line") => Quantity::Height,
         ("FloodingUniformLevel", "Elevation")
         | ("ShiftElevation", "shift")
         | ("PathDig", "depth") => Quantity::Height,
         ("Thermal" | "ThermalScree" | "ValleyFill" | "ProjectTalus", "Slope")
         | ("FillTalus" | "Cone", "slope")
-        | ("PlaceSites", "Steepest Slope")
+        | ("PlaceSites" | "ScatterObjects", "Steepest Slope")
+        | ("LayerWeights", "Rock Slope")
         | ("ThermalFlatten" | "Slope", "talus_global") => Quantity::Slope,
         _ => return None,
     })
@@ -184,6 +187,14 @@ mod tests {
             ("PlaceSites", "Edge Margin"),
             ("FlattenSite", "Site Radius"),
             ("FlattenSite", "Falloff Width"),
+            ("BiomeMap", "Beach Width"),
+            ("BiomeMask", "Edge Softness"),
+            ("LayerWeights", "Rock Slope"),
+            ("LayerWeights", "Snow Line"),
+            ("LayerWeights", "Sand Width"),
+            ("ScatterObjects", "Spacing"),
+            ("ScatterObjects", "Steepest Slope"),
+            ("ScatterObjects", "Clearance"),
             ("RoadNetwork", "Road Width"),
             ("RoadNetwork", "Shoulder Width"),
             ("RoadNetwork", "Longest Bridge"),

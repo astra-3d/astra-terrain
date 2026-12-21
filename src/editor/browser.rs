@@ -932,7 +932,7 @@ mod tests {
         let rows = rows(&open, "", 248., WIDE);
         let at = |item: &Item| rows.iter().find(|(i, _)| i == item).map(|(_, r)| *r);
         // Measured from the specification, whose list starts at 150.
-        let first = at(&Item::Head("World", 8)).unwrap();
+        let first = at(&Item::Head("World", 12)).unwrap();
         assert_eq!((first.x(), first.y(), first.width()), (4., 0., 239.));
         // Two columns of the same width, up to the scroll bar.
         let left = at(&Item::Node(find("Bulkify").unwrap())).unwrap();

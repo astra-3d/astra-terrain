@@ -1,5 +1,6 @@
 //! Reading and writing files.
 use super::super::field::{Field, Picture, Points};
+use super::super::noise::random;
 use super::super::units::World;
 use super::{Node, Out, one, texture};
 use std::fmt::Write as _;
@@ -191,6 +192,7 @@ pub fn export(node: &Node<'_>, project: &str, world: World) -> Result<PathBuf, S
             };
             points_ply(node, &columns, target.with_extension("ply"))
         }
+        "ExportInstances" => instances(node, &target, world),
         "ExportAsset" => asset(node, &target, world),
         _ => Err(format!("{name} does not write files.")),
     }
@@ -308,6 +310,30 @@ fn tiles(node: &Node<'_>, h: &Field, target: &Path) -> Result<PathBuf, String> {
         }
     }
     Ok(last)
+}
+
+/// Where objects stand in the world, in the same places as in [`asset`]'s model.
+fn instances(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, String> {
+    let points = (node.cloud("cloud")).ok_or("ExportInstances: nothing is connected to cloud.")?;
+    let (edge, high) = (world.metres() as f32, world.height as f32);
+    let ground = node.sampler("elevation", 0.);
+    let (flat, turned) = (node.pick("Up Axis") == 1, node.on("Random Rotation"));
+    let mut text = String::from("x,y,z,yaw,scale\n");
+    for (i, &[x, y, size]) in points.iter().enumerate() {
+        let up = ground(x, y) * high;
+        // The first row lies at the back: far along y, or before the origin of z.
+        let [a, b, c] = if flat {
+            [x * edge, (1. - y) * edge, up]
+        } else {
+            [x * edge, up, y * edge]
+        };
+        let [turn]: [f32; 1] = random(i as i32, 5, node.seed());
+        let turn = if turned { turn * 360. } else { 0. };
+        let _ = writeln!(text, "{a:.3},{b:.3},{c:.3},{turn:.1},{size:.3}");
+    }
+    let path = target.with_extension("csv");
+    std::fs::write(&path, text).map_err(|e| said(&path, &e))?;
+    Ok(path)
 }
 
 /// Points with up to three numbers each, moved into the box the settings give.
@@ -561,6 +587,41 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn objects_stand_on_the_ground_in_metres() {
+        use super::super::super::field::Value;
+        use super::super::super::library::{find, specs};
+        use super::super::super::nodes::Setting;
+        let spec = &specs()[find("ExportInstances").unwrap()];
+        let world = World {
+            size: 2.,
+            height: 500.,
+        };
+        let line = |axis: usize| {
+            let name = format!("astra-objects-{}-{axis}.csv", std::process::id());
+            let file = std::env::temp_dir().join(name);
+            let settings: Vec<_> = (spec.settings.iter())
+                .map(|&(_, name)| {
+                    let value = match name {
+                        "File" => Setting::Text(file.display().to_string()),
+                        "Up Axis" => Setting::Choice(axis),
+                        "Seed" => Setting::Number(0.),
+                        _ => Setting::Flag(false),
+                    };
+                    (name, value)
+                })
+                .collect();
+            let points: Value = vec![[0.25, 0.1, 0.7]].into();
+            let inputs = [Some(points), Some(Field::constant(9, 0.5).into())];
+            let path = export(&Node::new(spec, &settings, &inputs, 9), "p", world).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(path).unwrap();
+            text.lines().nth(1).unwrap().to_owned()
+        };
+        assert_eq!(line(0), "500.000,250.000,200.000,0.0,0.700");
+        assert_eq!(line(1), "500.000,1800.000,250.000,0.0,0.700");
+    }
 
     #[test]
     fn a_model_is_as_large_as_the_world() {

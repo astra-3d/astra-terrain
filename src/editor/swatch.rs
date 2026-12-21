@@ -79,6 +79,9 @@ fn show(spec: &Spec) -> Show {
         "RegionMap" => return Show::Texture,
         "RegionBlend" => return Show::Block,
         "RegionMask" | "RoadNetwork" => return Show::Mask,
+        "BiomeMask" => return Show::Mask,
+        "BiomeMap" | "LayerWeights" => return Show::Texture,
+        "ScatterObjects" => return Show::Drawing,
         "RiverNetwork" => return Show::Wet,
         "FlattenSite" => return Show::Block,
         "WaterElevationFromDepth" => return Show::Section,
@@ -117,6 +120,7 @@ pub fn sign(spec: &Spec) -> Option<(Icon, &'static str)> {
         "ExportCloudToPly" | "ExportPointsToPly" => (icons::CLOUD, "PLY"),
         "ExportHeightmap" => (icons::PEAK, "PNG RAW"),
         "ImportHeightmap" => (icons::PEAK, "PNG"),
+        "ExportInstances" => (icons::CLOUD, "CSV METRES"),
         "ExportNormalMap" => (icons::NORMALS, "PNG"),
         "ExportPath" | "PathFromCsv" => (icons::CURVE, "CSV"),
         "ExportTexture" | "ImportTexture" => (icons::PALETTE, "PNG"),
@@ -243,7 +247,15 @@ fn sample(spec: &Spec, how: Show, i: usize, n: usize) -> Option<Value> {
         .map(|[x, y]| [x, y, 1.])
         .to_vec()
         .into(),
-        (_, "water_depth") if spec.group() == "World" && spec.name != "PlaceSites" => return None,
+        (_, "water_depth")
+            if spec.group() == "World"
+                && !matches!(spec.name, "PlaceSites" | "BiomeMap" | "LayerWeights") =>
+        {
+            return None;
+        }
+        (_, "mask avoid") => return None,
+        (_, "biomes") if spec.name == "LayerWeights" => return None,
+        (_, "biomes") => land(n).map(|v| if v > 0.42 { 0.5 } else { 0.375 }).into(),
         (_, "background") if spec.group() == "World" => return None,
         (_, "region 1") => {
             Field::generate(n, |x, y| 0.45 + 0.45 * noise(x * 14., y * 14., 2).abs()).into()
@@ -343,6 +355,13 @@ fn tuned(spec: &Spec) -> Vec<(&'static str, Setting)> {
             ("River Count", Number(5.)),
             ("Tributaries", Number(0.3)),
         ],
+        "BiomeMask" => vec![("Biome", Choice(4))],
+        "BiomeMap" => vec![
+            ("Beach Width", Number(0.02)),
+            ("Border Wander", Number(0.7)),
+        ],
+        "LayerWeights" => vec![("Rock Slope", Number(3.2)), ("Sand Width", Number(0.03))],
+        "ScatterObjects" => vec![("Spacing", Number(0.045)), ("Steepest Slope", Number(3.4))],
         "PlaceSites" => vec![
             ("Minimum Distance", Number(0.16)),
             ("Steepest Slope", Number(4.)),
