@@ -582,6 +582,7 @@ fn row(
                 "ExportCloudToPly" | "ExportPointsToPly" => ("Points", &["ply"]),
                 "ExportCloud" | "ExportInstances" | "ExportPath" | "CloudFromCsv"
                 | "PathFromCsv" => ("Table", &["csv"]),
+                "ExportWorld" => ("World", &["json"]),
                 "ExportHeightmap" | "ImportHeightmap" => ("Heightmap", &["png", "raw", "r16"]),
                 _ => ("Image", &["png"]),
             };

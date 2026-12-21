@@ -57,6 +57,8 @@ pub fn number(node: &str, kind: Kind, name: &str) -> (f64, RangeInclusive<f64>, 
         ("LayerWeights", "Snow Line") => (0.7, 0.0..=1.),
         ("LayerWeights", "Sand Width") => (0.006, 0.0..=0.05),
         ("LayerWeights", "Transition") => (0.3, 0.0..=1.),
+        ("ExportWorld", "Detail Height") => (0.003, 0.0..=0.02),
+        ("ExportWorld", "Detail Size") => (0.006, 0.0005..=0.05),
         ("ScatterObjects", "Spacing") => (0.008, 0.002..=0.2),
         ("ScatterObjects", "Steepest Slope") => (3., 0.05..=10.),
         ("ScatterObjects", "Clearance") => (0.003, 0.0..=0.1),
@@ -456,6 +458,7 @@ fn integer(node: &str, name: &str) -> (f64, RangeInclusive<f64>) {
         ("SelectSoilRocks", "Sampling Steps") => (6., 1.0..=24.),
         ("TextureAdvectionParticle", "iterations") => (1., 1.0..=16.),
         ("ExportTiled", "Leading Zeroes") => (0., 0.0..=8.),
+        ("ExportWorld", _) => (4., 1.0..=16.),
         ("ExportTiled", _) => (4., 1.0..=64.),
         (_, "Solver Iteration Stride" | "Solver Stride") => (1., 1.0..=16.),
         ("FillTalus", "Radius Search") => (1., 1.0..=16.),
@@ -570,7 +573,7 @@ fn flag(node: &str, name: &str) -> bool {
                 "sqrt_output" | "normalize" | "envelope" | "smooth_profile"
             )
             | ("Rift", "Scale Radius with Depth")
-            | ("ExportTiled", "Overlapping Edges")
+            | ("ExportTiled" | "ExportWorld", "Overlapping Edges")
             | ("ExportNormalMap", "16bit")
             | ("ExportAsset", "Real Size in Metres")
             | ("Rotate", "zoom_in")

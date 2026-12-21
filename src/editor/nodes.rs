@@ -17,6 +17,7 @@ mod landforms;
 mod network;
 mod patterns;
 pub mod texture;
+pub mod tiles;
 mod water;
 pub mod world;
 #[cfg(test)]
@@ -500,6 +501,7 @@ pub fn options(node: &str, setting: &str) -> &'static [&'static str] {
         (_, "Local Metric") => &features::METRICS,
         ("BiomeMask", _) => &biomes::BIOMES,
         (_, "Engine") => &files::ENGINES,
+        ("ExportWorld", "Tile Size") => &tiles::SIZES,
         ("FlattenSite", _) => &["average height", "lowest height", "highest height"],
         ("RegionBlend", _) => &["add to the background", "replace the background"],
         ("MorphologicalOperators", _) => &features::MORPHOLOGY,

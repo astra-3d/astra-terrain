@@ -125,6 +125,7 @@ pub fn sign(spec: &Spec) -> Option<(Icon, &'static str)> {
         "ExportPath" | "PathFromCsv" => (icons::CURVE, "CSV"),
         "ExportTexture" | "ImportTexture" => (icons::PALETTE, "PNG"),
         "ExportTiled" => (icons::WIRE, "PNG TILES"),
+        "ExportWorld" => (icons::GLOBE, "WORLD TILES"),
         "Preview" => (icons::EYE, ""),
         "Compare" => (icons::SHADOW, ""),
         "Broadcast" => (icons::CURVE, "SEND"),

@@ -99,6 +99,7 @@ fn quantity(node: &str, kind: Kind, name: &str) -> Option<Quantity> {
         )
         | ("FlattenSite", "Falloff Width")
         | ("ScatterObjects", "Spacing")
+        | ("ExportWorld", "Detail Size")
         | ("PathDig", "width" | "decay") => Quantity::Length,
         (
             _,
@@ -108,6 +109,7 @@ fn quantity(node: &str, kind: Kind, name: &str) -> Option<Quantity> {
         (_, "Sea Level" | "Bed Depth" | "River Depth" | "Snow Line") => Quantity::Height,
         ("FloodingUniformLevel", "Elevation")
         | ("ShiftElevation", "shift")
+        | ("ExportWorld", "Detail Height")
         | ("PathDig", "depth") => Quantity::Height,
         ("Thermal" | "ThermalScree" | "ValleyFill" | "ProjectTalus", "Slope")
         | ("FillTalus" | "Cone", "slope")
@@ -193,6 +195,8 @@ mod tests {
             ("LayerWeights", "Snow Line"),
             ("LayerWeights", "Sand Width"),
             ("ScatterObjects", "Spacing"),
+            ("ExportWorld", "Detail Height"),
+            ("ExportWorld", "Detail Size"),
             ("ScatterObjects", "Steepest Slope"),
             ("ScatterObjects", "Clearance"),
             ("RoadNetwork", "Road Width"),

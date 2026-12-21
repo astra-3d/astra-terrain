@@ -2,7 +2,7 @@
 use super::super::field::{Field, Picture, Points};
 use super::super::noise::random;
 use super::super::units::World;
-use super::{Node, Out, one, texture};
+use super::{Node, Out, one, texture, tiles as world_tiles};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -209,6 +209,7 @@ pub fn export(node: &Node<'_>, project: &str, world: World) -> Result<PathBuf, S
         }
         "ExportInstances" => instances(node, &target, world),
         "ExportAsset" => asset(node, &target, world),
+        "ExportWorld" => world_tiles::export(node, &target, world),
         _ => Err(format!("{name} does not write files.")),
     }
 }
@@ -225,11 +226,11 @@ fn target(node: &Node<'_>, project: &str) -> Result<PathBuf, String> {
         path
     })
 }
-fn said(path: &Path, error: &impl std::fmt::Display) -> String {
+pub fn said(path: &Path, error: &impl std::fmt::Display) -> String {
     format!("{}: {error}", path.display())
 }
 
-fn write_png(
+pub fn write_png(
     path: PathBuf,
     size: (usize, usize),
     color: png::ColorType,

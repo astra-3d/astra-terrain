@@ -1,7 +1,7 @@
 //! Computes the graph on a thread of its own, so the interface never waits for it.
 use super::field::Value;
 use super::library::specs;
-use super::nodes::{self, Node, Setting, files, texture};
+use super::nodes::{self, Node, Setting, files, texture, tiles};
 use super::units::World;
 use astra::{Color, render::GpuLayer};
 use std::collections::HashMap;
@@ -244,6 +244,10 @@ fn run(
                     ("ExportHeightmap" | "ExportTiled", Some(h)) => {
                         format!("{wrote}: {}", job.world.span(h))
                     }
+                    ("ExportWorld", _) => match tiles::summary(&node, job.world) {
+                        Some(text) => format!("{wrote}: {text}"),
+                        None => wrote,
+                    },
                     _ => wrote,
                 }
             }));
@@ -724,6 +728,7 @@ mod tests {
             ("ExportAsset", 3),
             ("ExportTiled", 1),
             ("ExportInstances", 1),
+            ("ExportWorld", 1),
             ("ExportNormalMap", 1),
             ("ExportHeightmap", 3),
             ("ExportCloudToPly", 1),
