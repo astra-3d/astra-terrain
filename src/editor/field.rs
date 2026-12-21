@@ -1,5 +1,5 @@
 //! Heightmaps and what nodes do to them. Everything here is Astra's own, written to give
-//! the replica something real to show; it does not reproduce Hesiod's algorithms.
+//! the nodes something real to compute; it does not reproduce Hesiod's algorithms.
 use super::noise::{hash, unit};
 use std::collections::BinaryHeap;
 use std::sync::Arc;

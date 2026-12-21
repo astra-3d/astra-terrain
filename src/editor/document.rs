@@ -5,11 +5,11 @@ use super::field::{Field, Value};
 use super::library::{self, Kind, specs};
 use super::nodes::Setting;
 use astra::canvas::{Camera, Selection};
-use astra::nodegraph::{Comment, Edit, Fragment, Graph, Group, Link, Node, Port, Socket};
+use astra::nodegraph::{Comment, Edit, Fragment, Graph, Group, Link, Node, Port, Route, Socket};
 use astra::reactive::{Scope, Signal, batch, effect, signal, untrack};
-use astra::style::{GraphStyle, Styles, Theme};
-use astra::widgets::{Curve, Gradient};
-use astra::{Color, Point, Rect, Vec2};
+use astra::style::{GraphStyle, SplitCards, Styles, Theme};
+use astra::widgets::{Curve, GRADIENT_PRESETS, Gradient};
+use astra::{Color, Point, Rect, Size, Vec2};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -50,9 +50,7 @@ impl Control {
             Kind::Vector => Control::Place(signal(Point::ZERO)),
             Kind::Points => Control::Points(signal(Vec::new())),
             Kind::Canvas => Control::Canvas(signal([[0.; CANVAS]; CANVAS])),
-            Kind::Gradient => {
-                Control::Gradient(signal(astra::widgets::GRADIENT_PRESETS[0].gradient()))
-            }
+            Kind::Gradient => Control::Gradient(signal(GRADIENT_PRESETS[0].gradient())),
             Kind::Color => Control::Color(signal(Color::WHITE)),
             Kind::Curve => {
                 let line = [Point::new(0., 0.), Point::new(1., 1.)];
@@ -229,6 +227,7 @@ pub struct Settings {
     pub spec: usize,
     pub items: Vec<(Kind, &'static str, Control)>,
     backup: RefCell<Vec<String>>,
+    defaults: Vec<String>,
 }
 impl Settings {
     pub fn new(spec: usize) -> Self {
@@ -237,12 +236,14 @@ impl Settings {
             .iter()
             .map(|&(kind, name)| (kind, name, Control::new(specs()[spec].name, kind, name)))
             .collect();
-        let settings = Self {
+        let mut settings = Self {
             spec,
             items,
             backup: RefCell::default(),
+            defaults: Vec::new(),
         };
         settings.back_up();
+        settings.defaults = settings.values();
         settings
     }
     pub fn get(&self, name: &str) -> Option<Control> {
@@ -270,9 +271,20 @@ impl Settings {
         self.restore(&backup);
     }
     pub fn reset(&self) {
-        let scope = Scope::new();
-        self.restore(&scope.run(|| Self::new(self.spec)).values());
-        scope.dispose();
+        self.restore(&self.defaults);
+    }
+    fn index(&self, name: &str) -> Option<usize> {
+        self.items.iter().position(|i| i.1 == name)
+    }
+    /// Whether a setting differs from its default.
+    pub fn changed(&self, name: &str) -> bool {
+        self.index(name)
+            .is_some_and(|i| self.items[i].2.to_text() != self.defaults[i])
+    }
+    pub fn reset_one(&self, name: &str) {
+        if let Some(i) = self.index(name) {
+            self.items[i].2.read_text(&self.defaults[i]);
+        }
     }
     /// One `name = value` line per setting.
     pub fn to_text(&self) -> String {
@@ -341,6 +353,8 @@ impl Sheet {
 fn empty() -> Graph {
     Graph::new(vec![], vec![]).expect("an empty graph is valid")
 }
+/// The name of the first graph.
+const MAIN: &str = "Main Terrain";
 /// The name of a project that was never saved.
 const UNTITLED: &str = "Untitled";
 
@@ -379,14 +393,42 @@ pub struct Document {
     pub export: Signal<u64>,
     /// Shown in the status bar.
     pub status: Signal<String>,
+    /// How much of the graph is computed, from 0 to 1.
     pub progress: Signal<f32>,
+    /// The node that is being computed.
+    pub busy: Signal<Option<u64>>,
 }
 
-fn metrics() -> GraphStyle {
+/// Sizes of cards, which are part of the graph and not of the theme.
+fn cards() -> SplitCards {
     thread_local! {
-        static STYLE: GraphStyle = GraphStyle::resolve(&Styles::new(Theme::reference_dark()));
+        static CARDS: SplitCards = GraphStyle::resolve(&Styles::new(Theme::editor_dark()))
+            .split
+            .expect("the editor look has them");
     }
-    STYLE.with(Clone::clone)
+    CARDS.with(Clone::clone)
+}
+/// Whether cards of a category show what their node made.
+pub fn pictured(category: &str) -> bool {
+    !matches!(
+        category.split('/').next(),
+        Some("Operator" | "Math" | "Converter" | "Routing")
+    )
+}
+
+/// The size of a card with or without its picture.
+fn card(spec: usize, picture: bool) -> Size {
+    let s = &specs()[spec];
+    let names = |list: &[(&'static str, &'static str)]| -> Vec<_> {
+        list.iter().map(|&(_, n)| n).collect()
+    };
+    cards().size(s.name.len(), &names(&s.inputs), &names(&s.outputs), picture)
+}
+/// Gives a card its picture or takes it away.
+fn fold(node: &mut Node, spec: usize, folded: bool) {
+    let size = card(spec, !folded);
+    node.folded = folded;
+    node.rect = Rect::from_xywh(node.rect.x(), node.rect.y(), size.width, size.height);
 }
 
 fn make_node(id: u64, spec: usize, at: Point) -> Node {
@@ -396,12 +438,7 @@ fn make_node(id: u64, spec: usize, at: Point) -> Node {
             .map(|&(t, n)| Port::named(t, n))
             .collect::<Vec<_>>()
     };
-    let style = metrics();
-    let count = s.inputs.len() + s.outputs.len();
-    let size = style
-        .rows
-        .map(|r| r.size(style.header, count, true))
-        .unwrap_or_default();
+    let size = card(spec, pictured(s.category));
     Node {
         id,
         title: s.name.into(),
@@ -409,35 +446,63 @@ fn make_node(id: u64, spec: usize, at: Point) -> Node {
         rect: Rect::from_xywh(at.x, at.y, size.width, size.height),
         inputs: ports(&s.inputs),
         outputs: ports(&s.outputs),
+        folded: !pictured(s.category),
     }
 }
 
-/// A project to start from: nodes, links by port name, settings and the selected node.
-pub type Example = (
-    &'static [(&'static str, f32, f32)],
-    &'static [(usize, &'static str, usize, &'static str)],
-    &'static [(usize, &'static str, f64)],
-    u64,
-);
-/// The graph of the reference capture.
-pub const EROSION: Example = (
-    &[("NoiseFbm", 0., 0.), ("HydraulicParticle", 212.8, -13.7)],
-    &[(0, "output", 1, "input")],
-    &[],
-    1,
-);
-pub const TEXTURED: Example = (
-    &[
-        ("MountainCone", 0., 0.),
-        ("NoiseRidged", 0., 280.),
-        ("Blend", 220., 90.),
-        ("HydraulicParticle", 440., 60.),
-        ("HydraulicStreamLog", 660., 80.),
-        ("ColorizeGradient", 880., -90.),
-        ("FloodingUniformLevel", 880., 210.),
-        ("Preview", 1100., 40.),
+/// A project to start from.
+pub struct Example {
+    pub name: &'static str,
+    pub about: &'static str,
+    /// The nodes that matter in it.
+    pub keys: [&'static str; 2],
+    nodes: &'static [(&'static str, f32, f32)],
+    /// By the names of ports.
+    links: &'static [(usize, &'static str, usize, &'static str)],
+    /// Points on the way of links, by the number of the link.
+    routes: &'static [(usize, &'static [(f32, f32)])],
+    values: &'static [(usize, &'static str, f64)],
+    groups: &'static [(&'static str, &'static [u64])],
+    selected: u64,
+    /// The node the viewer stays with.
+    shown: u64,
+}
+const EROSION: Example = Example {
+    name: "Hydraulic erosion",
+    about: "Rain carves valleys into rough hills and leaves sediment at their feet.",
+    keys: ["HydraulicParticle", "HydraulicStreamLog"],
+    nodes: &[
+        ("NoiseFbm", 16., 144.),
+        ("HydraulicParticle", 256., 144.),
+        ("HydraulicStreamLog", 496., 144.),
+        ("Preview", 752., 144.),
     ],
-    &[
+    links: &[
+        (0, "output", 1, "input"),
+        (1, "output", 2, "input"),
+        (2, "output", 3, "elevation"),
+    ],
+    routes: &[],
+    values: &[(0, "Seed", 2.0)],
+    groups: &[("Hydraulic erosion", &[1, 2])],
+    selected: 1,
+    shown: 3,
+};
+const TEXTURED: Example = Example {
+    name: "Textured mountain with a lake",
+    about: "Height decides the colour of a mountain, and a lake fills the ground around it.",
+    keys: ["ColorizeGradient", "FloodingUniformLevel"],
+    nodes: &[
+        ("MountainCone", 16., 64.),
+        ("NoiseRidged", 16., 240.),
+        ("Blend", 240., 176.),
+        ("HydraulicParticle", 384., 144.),
+        ("HydraulicStreamLog", 624., 144.),
+        ("ColorizeGradient", 880., 240.),
+        ("FloodingUniformLevel", 880., 64.),
+        ("Preview", 1136., 144.),
+    ],
+    links: &[
         (0, "out", 2, "input 1"),
         (1, "output", 2, "input 2"),
         (2, "output", 3, "input"),
@@ -448,45 +513,59 @@ pub const TEXTURED: Example = (
         (5, "texture", 7, "texture"),
         (6, "water_depth", 7, "water_depth"),
     ],
-    &[
-        (2, "Method", 11.),
-        (1, "Spatial Frequency", 3.),
+    routes: &[
+        (4, &[(848., 182.)]),
+        (5, &[(848., 182.)]),
+        (6, &[(848., 182.), (864., 32.), (1104., 32.)]),
+    ],
+    values: &[
+        (2, "Method", 11.0),
+        (1, "Spatial Frequency", 3.0),
         (6, "Elevation", 0.12),
     ],
-    7,
-);
-pub const DUNES: Example = (
-    &[
-        ("NoiseFbm", 0., 0.),
-        ("WaveDune", 220., 20.),
-        ("Thermal", 440., 20.),
-        ("Preview", 660., -20.),
+    groups: &[("Base terrain", &[0, 1]), ("Hydraulic erosion", &[3, 4])],
+    selected: 3,
+    shown: 7,
+};
+const DUNES: Example = Example {
+    name: "Dunes",
+    about: "Waves of sand follow a slow noise, and steep faces slide until they rest.",
+    keys: ["WaveDune", "Thermal"],
+    nodes: &[
+        ("NoiseFbm", 16., 64.),
+        ("WaveDune", 256., 64.),
+        ("Thermal", 496., 64.),
+        ("Preview", 752., 64.),
     ],
-    &[
+    links: &[
         (0, "output", 1, "dr"),
         (1, "output", 2, "input"),
         (2, "output", 3, "elevation"),
     ],
-    &[
-        (0, "Spatial Frequency", 1.),
-        (0, "Octaves", 2.),
-        (1, "kw", 9.),
+    routes: &[],
+    values: &[
+        (0, "Spatial Frequency", 1.0),
+        (0, "Octaves", 2.0),
+        (1, "kw", 9.0),
         (2, "Slope", 1.8),
     ],
-    2,
-);
-
-/// A river finds its way down and digs its bed.
-pub const RIVER: Example = (
-    &[
-        ("NoiseFbm", 0., 0.),
-        ("FindCutPath", 220., 160.),
-        ("PathMeanderize", 440., 160.),
-        ("FlatbedCarve", 660., 0.),
-        ("HydraulicStreamLog", 880., 0.),
-        ("Preview", 1100., -40.),
+    groups: &[],
+    selected: 2,
+    shown: 3,
+};
+const RIVER: Example = Example {
+    name: "River through the hills",
+    about: "A river finds its way down, winds and digs its bed into the hills.",
+    keys: ["PathMeanderize", "FlatbedCarve"],
+    nodes: &[
+        ("NoiseFbm", 16., 64.),
+        ("FindCutPath", 256., 240.),
+        ("PathMeanderize", 496., 240.),
+        ("FlatbedCarve", 752., 64.),
+        ("HydraulicStreamLog", 992., 64.),
+        ("Preview", 1248., 144.),
     ],
-    &[
+    links: &[
         (0, "output", 1, "input"),
         (1, "path", 2, "input"),
         (0, "output", 3, "input"),
@@ -495,20 +574,25 @@ pub const RIVER: Example = (
         (4, "output", 5, "elevation"),
         (2, "output", 5, "path"),
     ],
-    &[(0, "Spatial Frequency", 2.), (0, "Seed", 3.)],
-    5,
-);
-/// Rocks on the points of a cloud.
-pub const ROCKS: Example = (
-    &[
-        ("KernelPrim", 0., 0.),
-        ("CloudRandomDistance", 0., 220.),
-        ("Stamping", 220., 60.),
-        ("NoiseFbm", 220., 320.),
-        ("Blend", 440., 120.),
-        ("Preview", 660., 80.),
+    routes: &[],
+    values: &[(0, "Spatial Frequency", 2.0), (0, "Seed", 3.0)],
+    groups: &[("River bed", &[1, 2])],
+    selected: 3,
+    shown: 5,
+};
+const ROCKS: Example = Example {
+    name: "Scattered rocks",
+    about: "Points spread over the ground, and every one of them gets a rock.",
+    keys: ["CloudRandomDistance", "Stamping"],
+    nodes: &[
+        ("KernelPrim", 16., 64.),
+        ("CloudRandomDistance", 16., 240.),
+        ("Stamping", 288., 144.),
+        ("NoiseFbm", 288., 320.),
+        ("Blend", 528., 208.),
+        ("Preview", 688., 176.),
     ],
-    &[
+    links: &[
         (0, "kernel", 2, "kernel"),
         (1, "cloud", 2, "cloud"),
         (2, "output", 4, "input 1"),
@@ -516,36 +600,37 @@ pub const ROCKS: Example = (
         (4, "output", 5, "elevation"),
         (1, "cloud", 5, "cloud"),
     ],
-    &[(4, "input1_weight", 0.25)],
-    5,
-);
-/// An island with its beaches, water and colours.
-pub const ISLAND: Example = (
-    &[
-        ("IslandLandMask", 0., 0.),
-        ("Island", 220., 0.),
-        ("ColorizeGradient", 440., -120.),
-        ("Preview", 660., 0.),
+    routes: &[],
+    values: &[(4, "input1_weight", 0.25)],
+    groups: &[("Rocks", &[0, 1])],
+    selected: 2,
+    shown: 5,
+};
+const ISLAND: Example = Example {
+    name: "Island",
+    about: "A mountain rises from the sea bed and gets its beaches and water.",
+    keys: ["Island", "ColorizeGradient"],
+    nodes: &[
+        ("IslandLandMask", 16., 144.),
+        ("Island", 256., 144.),
+        ("ColorizeGradient", 512., 64.),
+        ("Preview", 768., 144.),
     ],
-    &[
+    links: &[
         (0, "out", 1, "land_mask"),
         (1, "out", 2, "level"),
         (1, "out", 3, "elevation"),
         (1, "water_depth", 3, "water_depth"),
         (2, "texture", 3, "texture"),
     ],
-    &[],
-    3,
-);
-/// All examples, with the names the menus show.
-pub const EXAMPLES: [(&str, &Example); 6] = [
-    ("Hydraulic erosion", &EROSION),
-    ("Textured mountain with a lake", &TEXTURED),
-    ("Dunes", &DUNES),
-    ("River through the hills", &RIVER),
-    ("Scattered rocks", &ROCKS),
-    ("Island", &ISLAND),
-];
+    routes: &[],
+    values: &[],
+    groups: &[],
+    selected: 1,
+    shown: 3,
+};
+/// All examples, in the order the welcome window shows them.
+pub const EXAMPLES: [Example; 6] = [EROSION, TEXTURED, DUNES, RIVER, ROCKS, ISLAND];
 
 impl Document {
     pub fn new() -> Self {
@@ -554,7 +639,7 @@ impl Document {
             scope,
             project: signal(UNTITLED.into()),
             file: signal(None),
-            sheets: signal(vec![Sheet::new("graph", empty(), Selection::new())]),
+            sheets: signal(vec![Sheet::new(MAIN, empty(), Selection::new())]),
             sheet: signal(0),
             graph: signal(Rc::new(empty())),
             selection: signal(Selection::new()),
@@ -575,12 +660,9 @@ impl Document {
             export: signal(0),
             status: signal(String::new()),
             progress: signal(0.),
+            busy: signal(None),
         });
-        document.load(&EROSION);
-        // Where the reference capture has its canvas.
-        document
-            .camera
-            .set(Some(Camera::new(Point::new(284.2, 136.8), 1.17)));
+        document.load(&TEXTURED);
         scope.run(|| {
             effect(move || {
                 let selected = document.selected();
@@ -627,14 +709,12 @@ impl Document {
     }
 
     pub fn load(self, example: &Example) {
-        let (cards, wires, values, selected) = example;
         let find = |name| library::find(name).expect("examples use known nodes");
-        let nodes: Vec<Node> = cards
-            .iter()
-            .enumerate()
+        let nodes: Vec<Node> = (example.nodes.iter().enumerate())
             .map(|(i, &(name, x, y))| make_node(i as u64, find(name), Point::new(x, y)))
             .collect();
-        let links = wires
+        let links: Vec<Link> = example
+            .links
             .iter()
             .map(|&(from, output, to, input)| {
                 let port = |ports: &[Port], name: &str| {
@@ -655,9 +735,26 @@ impl Document {
                 }
             })
             .collect();
-        let graph = Graph::new(nodes, links).expect("examples are valid");
-        self.open(vec![Sheet::new("graph", graph, [*selected].into())]);
-        for &(node, name, value) in *values {
+        let groups = (example.groups.iter())
+            .map(|&(title, members)| Group {
+                title: title.into(),
+                members: members.iter().copied().collect(),
+            })
+            .collect();
+        let routes = (example.routes.iter())
+            .map(|&(link, points)| Route {
+                link: links[link],
+                points: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            })
+            .collect();
+        let graph = Graph::annotated(nodes, links, groups, vec![])
+            .expect("examples are valid")
+            .routed(routes);
+        let selected = [example.selected].into();
+        self.open(vec![Sheet::new(MAIN, graph, selected)]);
+        self.project.set(example.name.into());
+        self.pinned.set(Some(example.shown));
+        for &(node, name, value) in example.values {
             let settings = self.settings(node as u64).expect("just added");
             let name = settings
                 .items
@@ -695,8 +792,12 @@ impl Document {
         self.graph.set(sheet.graph.clone());
         self.selection.set(sheet.selection.clone());
     }
+    /// Ends a document that is not shown any more.
+    pub fn discard(self) {
+        self.scope.dispose();
+    }
     pub fn clear(self) {
-        self.open(vec![Sheet::new("graph", empty(), Selection::new())]);
+        self.open(vec![Sheet::new(MAIN, empty(), Selection::new())]);
     }
 
     /// Names of the graphs.
@@ -730,7 +831,7 @@ impl Document {
     pub fn add_sheet(self) {
         let names = untrack(|| self.sheet_names());
         let name = (2..)
-            .map(|i| format!("graph {i}"))
+            .map(|i| format!("Graph {i}"))
             .find(|name| !names.contains(name))
             .expect("there are more numbers than graphs");
         let sheet = Sheet::new(name, empty(), Selection::new());
@@ -898,6 +999,21 @@ impl Document {
             choice.set_if_changed(found.unwrap_or(NOTHING));
         }
     }
+    /// Whether there is anything that a layer could show.
+    pub fn has(self, layer: usize) -> bool {
+        let ports = self.ports(layer);
+        let Some(id) = self.shown.get() else {
+            return false;
+        };
+        self.results.with(|results| {
+            results.get(&id).is_some_and(|made| {
+                ports.iter().any(|&(input, port, _)| {
+                    let side = if input { &made.inputs } else { &made.outputs };
+                    side.get(port).is_some_and(Option::is_some)
+                })
+            })
+        })
+    }
     /// What a layer of the viewer shows.
     pub fn layer(self, layer: usize) -> Option<Value> {
         if !self.visible[layer].get() {
@@ -978,6 +1094,7 @@ impl Document {
         let mut links = current.graph.links().to_vec();
         let mut comments = current.graph.comments().to_vec();
         let mut groups = current.graph.groups().to_vec();
+        let mut routes = current.graph.routes();
         let mut selected = current.selected.clone();
         // Settings outlive deleted nodes for undo, so their ids are not reused either.
         let id = self.settings.with(|s| {
@@ -989,6 +1106,7 @@ impl Document {
         });
         match edit {
             Edit::Move(ids, delta) => {
+                routes = current.graph.routes_moved(&ids, delta);
                 for rect in nodes
                     .iter_mut()
                     .map(|n| (n.id, &mut n.rect))
@@ -1007,6 +1125,20 @@ impl Document {
                 links.push(link);
             }
             Edit::Disconnect(link) => links.retain(|l| *l != link),
+            Edit::Route(route) => {
+                routes.retain(|r| r.link != route.link);
+                routes.push(route);
+            }
+            Edit::Fold(id) => {
+                let Some(node) = nodes.iter_mut().find(|n| n.id == id) else {
+                    return;
+                };
+                let Some(spec) = library::find(&node.title) else {
+                    return;
+                };
+                let folded = !node.folded;
+                fold(node, spec, folded);
+            }
             Edit::Delete(ids) => {
                 nodes.retain(|n| !ids.contains(&n.id));
                 comments.retain(|c| !ids.contains(&c.id));
@@ -1025,7 +1157,9 @@ impl Document {
                             let Some(spec) = library::find(&n.title) else {
                                 return;
                             };
+                            let folded = n.folded;
                             *n = make_node(n.id, spec, n.rect.min);
+                            fold(n, spec, folded);
                         }
                         let Some(bounds) = fragment.bounds() else {
                             return;
@@ -1058,6 +1192,7 @@ impl Document {
                 comments.extend(copy.comments);
                 groups.extend(copy.groups);
                 links.extend(copy.links);
+                routes.extend(copy.routes);
             }
             Edit::Group(mut members, title) => {
                 members.retain(|&id| current.graph.node(id).is_some());
@@ -1104,6 +1239,7 @@ impl Document {
         let Ok(graph) = Graph::annotated(nodes, links, groups, comments) else {
             return;
         };
+        let graph = graph.routed(routes);
         if graph.fragment(&everything(&graph))
             == current.graph.fragment(&everything(&current.graph))
         {
@@ -1122,6 +1258,10 @@ impl Document {
             }
             h.past.push_back(current);
         });
+        // The view fits the graph only until someone works on it.
+        if self.camera.get_untracked().is_none() {
+            self.camera.set(self.view.get_untracked().map(|(_, c)| c));
+        }
         self.graph.set(Rc::new(graph));
         self.selection.set_if_changed(selected);
     }
@@ -1220,10 +1360,16 @@ fn read_graph(fragment: Fragment) -> Result<Option<Graph>, &'static str> {
     let nodes: Option<Vec<Node>> = fragment
         .nodes
         .iter()
-        .map(|n| Some(make_node(n.id, library::find(&n.title)?, n.rect.min)))
+        .map(|n| {
+            let spec = library::find(&n.title)?;
+            let mut node = make_node(n.id, spec, n.rect.min);
+            fold(&mut node, spec, n.folded);
+            Some(node)
+        })
         .collect();
     let nodes = nodes.ok_or("The project uses a node this version does not have.")?;
     let graph = Graph::annotated(nodes, fragment.links, fragment.groups, fragment.comments);
+    let graph = graph.map(|g| g.routed(fragment.routes));
     Ok(graph.ok().filter(|g| {
         let start: Vec<u64> = g.nodes().iter().map(|n| n.id).collect();
         order(&start, g.links().iter().map(|l| (l.to.node, l.from.node))).is_some()
@@ -1303,15 +1449,70 @@ mod tests {
         document.open_sheet(0);
         let opened = Document::new();
         opened.read_text(&text).unwrap();
+        // The name of a project is that of its file.
+        opened.project.set(document.project.get());
         assert_eq!(level(opened).get(), 0.42);
         assert_eq!(contents(opened), contents(document));
         assert_eq!(opened.job(), document.job());
-        assert_eq!(opened.sheet_names(), ["graph", "small [one]"]);
+        assert_eq!(opened.sheet_names(), [MAIN, "small [one]"]);
         opened.open_sheet(1);
         document.open_sheet(1);
         assert_eq!(opened.job().steps.len(), 2);
         assert_eq!(opened.job(), document.job());
         assert!(opened.read_text("hello").is_err());
+    }
+
+    /// Points on the way of a link go with both of its nodes, are saved, and leave with it.
+    #[test]
+    fn links_keep_their_way() {
+        let document = Document::new();
+        document.load(&TEXTURED);
+        let routes = || document.graph.get().routes();
+        let points = |routes: &[Route], node: u64| {
+            let route = routes.iter().find(|r| r.link.to.node == node);
+            route.map_or(vec![], |r| r.points.clone())
+        };
+        let before = routes();
+        assert_eq!(points(&before, 6), [Point::new(848., 182.)]);
+        // Nodes 4 and 6 move, node 5 stays.
+        let step = Vec2::new(16., -32.);
+        document.apply(Edit::Move(Selection::from([4, 6]), step));
+        assert_eq!(points(&routes(), 6), [Point::new(864., 150.)]);
+        assert_eq!(points(&routes(), 5), points(&before, 5));
+        let opened = Document::new();
+        opened.read_text(&document.to_text()).unwrap();
+        assert_eq!(opened.graph.get().routes(), routes());
+        let link = before.iter().find(|r| r.link.to.node == 6).unwrap().link;
+        let direct = Route {
+            link,
+            points: vec![],
+        };
+        document.apply(Edit::Route(direct));
+        assert_eq!(routes().len(), 2);
+        document.apply(Edit::Undo);
+        document.apply(Edit::Disconnect(link));
+        assert_eq!(routes().len(), 2);
+        document.apply(Edit::Undo);
+        document.apply(Edit::Undo);
+        assert_eq!(routes(), before);
+    }
+
+    #[test]
+    fn cards_fold_and_stay_folded() {
+        let document = Document::new();
+        document.load(&TEXTURED);
+        let node = |d: Document, id| d.graph.get().node(id).unwrap().clone();
+        let open = node(document, 3);
+        assert!(!open.folded && node(document, 2).folded);
+        document.apply(Edit::Fold(3));
+        let folded = node(document, 3);
+        assert!(folded.folded && folded.rect.height() < open.rect.height());
+        assert_eq!(folded.rect.min, open.rect.min);
+        let opened = Document::new();
+        opened.read_text(&document.to_text()).unwrap();
+        assert_eq!(node(opened, 3), folded);
+        document.apply(Edit::Fold(3));
+        assert_eq!(node(document, 3), open);
     }
 
     /// Every kind of setting comes back from its text as it was.
@@ -1385,19 +1586,19 @@ mod tests {
         document.open_sheet(0);
         document.open_sheet(1);
         document.remove_sheet();
-        assert_eq!(document.sheet_names(), ["graph"]);
+        assert_eq!(document.sheet_names(), [MAIN]);
         assert_eq!(document.graph.get().nodes().len(), 2);
     }
 
     #[test]
     fn every_example_opens_and_computes() {
-        for (_, example) in EXAMPLES {
+        for example in &EXAMPLES {
             let document = Document::new();
             document.load(example);
             let job = document.job();
             assert_eq!(job.steps.len(), document.graph.get().nodes().len());
             assert!(document.shown.get().is_some());
-            for setting in example.2 {
+            for setting in example.values {
                 let settings = document.settings(setting.0 as u64).unwrap();
                 assert!(settings.items.iter().any(|i| i.1.starts_with(setting.1)));
             }
@@ -1407,23 +1608,25 @@ mod tests {
     #[test]
     fn edits_undo_and_loops_are_refused() {
         let document = Document::new();
+        document.load(&EROSION);
         let before = contents(document);
         document.apply(Edit::Duplicate(Selection::from([1])));
-        assert_eq!(document.graph.get().nodes().len(), 3);
+        assert_eq!(document.graph.get().nodes().len(), 5);
         document.apply(Edit::Connect(Link {
             from: Socket { node: 1, port: 0 },
             to: Socket { node: 0, port: 0 },
         }));
-        assert_eq!(document.graph.get().links().len(), 1, "a loop");
+        assert_eq!(document.graph.get().links().len(), 3, "a loop");
         document.apply(Edit::Undo);
         assert_eq!(contents(document), before);
         document.apply(Edit::Redo);
-        assert_eq!(document.graph.get().nodes().len(), 3);
+        assert_eq!(document.graph.get().nodes().len(), 5);
     }
 
     #[test]
     fn revert_swaps_with_the_backup() {
         let document = Document::new();
+        document.load(&EROSION);
         let settings = document.settings(1).unwrap();
         let Some(Control::Number(rate)) = settings.get("Erosion Rate") else {
             panic!("no rate");

@@ -9,6 +9,7 @@ struct Scene {
     map: vec4f,      // centre of the map, its size in viewer heights, width over height
     tone: vec4f,     // lowest and highest value, colours of the map, its shading
     size: vec4f,     // viewer in pixels, whether it is a map, whether there is ground
+    light: vec4f,    // brightness of the picture, the sun and the sky, and the haze
 }
 @group(0) @binding(0) var<uniform> u: Scene;
 @group(0) @binding(1) var heights: texture_2d<f32>;
@@ -117,7 +118,7 @@ fn sunlight(start: vec3f) -> f32 {
 }
 
 fn finish(color: vec3f) -> vec3f {
-    var c = max(color, vec3f(0.));
+    var c = max(color * u.light.x, vec3f(0.));
     if u.look.w > 0.5 { c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14); }
     return c;
 }
@@ -153,8 +154,7 @@ fn water_color(depth: f32) -> vec3f {
 @fragment
 fn fragment(v: Varying) -> @location(0) vec4f {
     if v.kind == BACKDROP {
-        // Measured from the reference: quick at the top, then slow.
-        let g = mix(0.18, 0.345, pow(v.uv.y, 0.55));
+        let g = mix(0.25, 0.285, v.uv.y);
         return vec4f(vec3f(g), 1.);
     }
     let line_width = fwidth(v.uv * 64.);
@@ -201,12 +201,14 @@ fn fragment(v: Varying) -> @location(0) vec4f {
         base = mix(base, pow(max(c.rgb, vec3f(0.)), vec3f(u.field.w / 2.)), c.a);
     }
     let sky = 0.5 + 0.5 * normal.y;
-    var color = base * (light * 1.1 + 0.13 * sky);
+    var color = base * (light * 1.1 * u.light.y + 0.13 * sky * u.light.z);
     if u.look.x > 0.5 {
         let lines = abs(fract(v.uv * 64. + 0.5) - 0.5) / line_width;
         color = mix(vec3f(0.37, 0.51, 0.67), color, clamp(min(lines.x, lines.y), 0., 1.) * 0.85);
     }
-    return vec4f(finish(color), 1.);
+    let far = length(v.world - u.eye.xyz);
+    let haze = 1. - exp(-pow(far * u.light.w * 0.5, 2.));
+    return vec4f(mix(finish(color), vec3f(0.27), haze), 1.);
 }
 
 // Points and the pieces of paths: a line with round ends between two places, as wide as

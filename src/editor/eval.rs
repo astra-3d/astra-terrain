@@ -6,6 +6,7 @@ use astra::{Color, render::GpuLayer};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, mpsc};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +37,8 @@ pub struct Computed {
     pub outputs: Vec<Option<Value>>,
     /// The picture on the node's card.
     pub picture: Option<GpuLayer>,
+    /// Its outputs could not be made.
+    pub failed: bool,
 }
 pub type Results = HashMap<u64, Arc<Computed>>;
 
@@ -49,16 +52,28 @@ pub struct Update {
     pub notes: Vec<Result<String, String>>,
 }
 
+/// How far the thread is, for an interface that looks at it now and then.
+#[derive(Default)]
+pub struct Progress {
+    /// Nodes computed in this round, of how many, and the one that is being computed.
+    pub done: AtomicUsize,
+    pub all: AtomicUsize,
+    pub node: AtomicU64,
+}
+
 /// The thread, for as long as this is held.
 pub struct Worker {
     jobs: mpsc::Sender<(u64, Job)>,
     serial: u64,
     pub updates: mpsc::Receiver<Update>,
+    pub progress: Arc<Progress>,
 }
 impl Worker {
     pub fn start() -> Self {
         let (jobs, inbox) = mpsc::channel::<(u64, Job)>();
         let (outbox, updates) = mpsc::channel();
+        let progress = Arc::new(Progress::default());
+        let shared = progress.clone();
         std::thread::spawn(move || {
             let mut cache = HashMap::new();
             let (mut round, mut exported) = (0, 0);
@@ -80,7 +95,7 @@ impl Worker {
                     }
                     let done = n == full;
                     let files = done.then_some(job.export != exported);
-                    let (results, notes) = run(&job, n, &mut cache, files);
+                    let (results, notes) = run(&job, n, &mut cache, files, done.then_some(&shared));
                     if done {
                         exported = job.export;
                     }
@@ -107,6 +122,7 @@ impl Worker {
             jobs,
             serial: 0,
             updates,
+            progress,
         }
     }
     /// Asks for `job` instead of whatever was asked before, and returns its number.
@@ -119,6 +135,11 @@ impl Worker {
 
 type Cache = HashMap<u64, Arc<Computed>>;
 
+/// Computes a graph once, on this thread. Writes no files.
+pub fn once(job: &Job) -> Results {
+    run(job, job.resolution, &mut Cache::new(), None, None).0
+}
+
 /// Computes what changed since the results in `cache`, which keeps only this run's. Files
 /// are written only if `files` is given: those of nodes that export by themselves, or with
 /// `true` those of all.
@@ -127,12 +148,20 @@ fn run(
     n: usize,
     cache: &mut Cache,
     files: Option<bool>,
+    progress: Option<&Progress>,
 ) -> (Results, Vec<Result<String, String>>) {
     let mut keys: HashMap<u64, u64> = HashMap::new();
     let mut kept = Cache::new();
     let mut results = Results::new();
     let mut notes = Vec::new();
-    for step in &job.steps {
+    if let Some(p) = progress {
+        p.all.store(job.steps.len(), Relaxed);
+    }
+    for (index, step) in job.steps.iter().enumerate() {
+        if let Some(p) = progress {
+            p.done.store(index, Relaxed);
+            p.node.store(step.id, Relaxed);
+        }
         let spec = &specs()[step.spec];
         let mut hasher = DefaultHasher::new();
         (step.spec, n).hash(&mut hasher);
@@ -167,12 +196,23 @@ fn run(
             let node = Node::new(spec, &step.settings, &inputs, n);
             // One broken node must not take the others with it.
             let outputs = catch_unwind(AssertUnwindSafe(|| nodes::compute(&node)));
+            let broken = outputs.is_err();
             let outputs = outputs.unwrap_or_else(|_| {
                 notes.push(Err(format!("{} failed.", spec.name)));
                 vec![None; spec.outputs.len()]
             });
-            let shown = outputs.iter().chain(&inputs).flatten().next();
+            let named = matches!(node.find("File"), Some(Setting::Text(p)) if !p.is_empty());
+            let unread = named && outputs.iter().any(Option::is_none);
+            let mut shown = outputs.iter().chain(&inputs).flatten();
+            let shown = if spec.name == "Preview" {
+                // The colours say more than the heights below them.
+                let color = shown.clone().find(|v| matches!(v, Value::Texture(_)));
+                color.or_else(|| shown.next())
+            } else {
+                shown.next()
+            };
             Arc::new(Computed {
+                failed: broken || unread,
                 picture: shown.map(picture),
                 inputs,
                 outputs,
@@ -231,7 +271,7 @@ fn hash_setting(value: &Setting, hasher: &mut DefaultHasher) {
 }
 
 /// A 128 pixel picture of a value.
-fn picture(value: &Value) -> GpuLayer {
+pub fn picture(value: &Value) -> GpuLayer {
     const SIDE: usize = 128;
     let pixels: Vec<Color> = texture::picture_of(value, SIDE)
         .data
@@ -244,10 +284,10 @@ fn picture(value: &Value) -> GpuLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replica::defaults;
-    use crate::replica::field::{Field, Line, Points};
-    use crate::replica::library::{Kind, Spec};
-    use crate::replica::nodes::{patterns_sample, texture::sample_picture};
+    use crate::editor::defaults;
+    use crate::editor::field::{Field, Line, Points};
+    use crate::editor::library::{Kind, Spec};
+    use crate::editor::nodes::{patterns_sample, texture::sample_picture};
 
     /// Something to connect to an input of each type.
     fn sample(kind: &str, name: &str, i: usize, n: usize) -> Value {

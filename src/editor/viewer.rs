@@ -21,19 +21,19 @@ pub struct Eye {
     pub target: [f32; 3],
 }
 impl Default for Eye {
-    /// About where the reference capture looks from.
+    /// From the front and a little to the side, with the terrain filling the view.
     fn default() -> Self {
         Self {
-            yaw: 0.16,
-            pitch: 0.72,
-            distance: 3.3,
+            yaw: 0.42,
+            pitch: 0.6,
+            distance: 3.,
             target: [0., 0.12, 0.],
         }
     }
 }
 impl Eye {
     /// Right, up and forward.
-    fn axes(self) -> [[f32; 3]; 3] {
+    pub fn axes(self) -> [[f32; 3]; 3] {
         let ((sy, cy), (sp, cp)) = (self.yaw.sin_cos(), self.pitch.sin_cos());
         [
             [cy, 0., sy],
@@ -91,7 +91,7 @@ impl Map {
 /// Colours the flat map can show heights in.
 pub const PALETTES: [&str; 3] = ["Grey", "Land", "Heat"];
 
-/// Everything the "Render settings" panel and the "Viewer Type" menu edit.
+/// Everything the controls over the viewport edit.
 #[derive(Clone, Copy)]
 pub struct Options {
     /// A flat map instead of the terrain in perspective.
@@ -117,6 +117,12 @@ pub struct Options {
     pub azimuth: Signal<f64>,
     pub zenith: Signal<f64>,
     pub shadows: Signal<bool>,
+    /// Brightness of the picture, of the sun and of the sky, and how much haze is in the
+    /// distance.
+    pub exposure: Signal<f64>,
+    pub sunlight: Signal<f64>,
+    pub ambient: Signal<f64>,
+    pub fog: Signal<f64>,
 }
 impl Options {
     pub fn new() -> Self {
@@ -138,9 +144,13 @@ impl Options {
             bypass: signal(false),
             tonemap: signal(false),
             normal_scale: signal(1.),
-            azimuth: signal(215.),
-            zenith: signal(42.),
+            azimuth: signal(315.),
+            zenith: signal(45.),
             shadows: signal(true),
+            exposure: signal(1.),
+            sunlight: signal(1.),
+            ambient: signal(1.),
+            fog: signal(0.),
         }
     }
 }
@@ -166,6 +176,8 @@ struct Scene {
     plane: bool,
     gamma: f32,
     normal_scale: f32,
+    /// Exposure, sun, sky and haze.
+    light: [f32; 4],
 }
 fn same(a: &Option<Value>, b: &Option<Value>) -> bool {
     match (a, b) {
@@ -187,7 +199,7 @@ impl PartialEq for Scene {
             (
                 (s.eye, s.height, s.fov, s.sun, s.map),
                 (s.shadows, s.wireframe, s.normals, s.tonemap, s.plane),
-                (s.gamma, s.normal_scale),
+                (s.gamma, s.normal_scale, s.light),
             )
         };
         looks(self) == looks(o)
@@ -248,6 +260,7 @@ pub fn viewer(document: Document, options: Options) -> Element {
                 plane: o.plane.get(),
                 gamma: o.gamma.get() as f32,
                 normal_scale: o.normal_scale.get() as f32,
+                light: [o.exposure, o.sunlight, o.ambient, o.fog].map(|v| v.get() as f32),
             }
         },
         move |scene, frame| draw(&mut resources, scene, frame),
@@ -616,7 +629,7 @@ impl Resources {
             marker: pipeline("mark", "mark_color", &[Some(instance)]),
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Heightmap viewer"),
-                size: 10 * 16,
+                size: 11 * 16,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -802,6 +815,7 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
             flag(scene.map.is_some()),
             flag(scene.ground.is_some()),
         ],
+        scene.light,
     ];
     frame
         .gpu
