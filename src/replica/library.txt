@@ -1,0 +1,246 @@
+Boundaries|Bulkify|h:input,h:dx,h:dy|h:output|f:amplitude,e:bulk_type,v:center,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Boundaries|Falloff|h:input,h:dr|h:output|e:distance_function,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:strength
+Boundaries|SetBorders|h:input|h:output|f:radius,b:unique_border_value,f:value_east,f:value_north,f:value_south,f:value_west
+Boundaries|ZeroedEdges|h:input,h:dr|h:output|e:Distance Function,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Falloff Exponent
+Converter|HeightmapToKernel|h:heightmap|k:kernel|b:envelope,e:envelope_kernel,b:normalize,f:radius
+Converter|HeightmapToMask|h:input|h:mask|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Converter|HeightmapToNormalMap|h:input|t:normal map|
+Converter|HeightmapToRGBA|h:A,h:B,h:G,h:R|t:RGBA|
+Debug|Compare|h:a,h:b|h:output|f:X-cutslice Position,f:Y-cutslice Position,b:Swap Inputs
+Debug|Debug|h:input||
+Debug|Preview|h:elevation,h:water_depth,h:scalar,t:texture,t:normal map,c:cloud,p:path||
+Erosion/Deposition|DepositionFillHoles|h:input,h:mask|h:output,h:deposition|i:Iterations,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radius,f:Strength
+Erosion/Deposition|DepressionFilling|h:input|h:output,h:fill map|b:remap fill map
+Erosion/Deposition|Thermal|h:input,h:mask|h:output,h:deposition|f:Duration,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:Scale with Elevation,f:Slope
+Erosion/Deposition|ThermalFlatten|h:input,h:mask|h:output|f:Duration,b:scale_talus_with_elevation,f:sigma_inf,f:sigma_sup,f:talus_global
+Erosion/Deposition|ThermalScree|h:input,h:zmax,h:mask|h:output,h:deposition|f:Duration,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:Scale with Elevation,f:Slope,f:Scree Max Elevation
+Erosion/Deposition|ValleyFill|h:input,h:noise,h:mask|h:output,h:deposition|b:Activate,f:Spatial Frequency,f:Amplitude,e:Type,s:Seed,f:Smoothness,f:Duration,f:Scree Max Elevation,f:Deposition Gamma,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:Preserve Input Range,f:Deposition Ratio,b:Scale with Elevation,f:Slope
+Erosion/Hydraulic|HydraulicParticle|h:input,h:bedrock,h:moisture,h:mask|h:output,h:erosion,h:deposition|f:Directional Bias Angle,f:Bedrock Elevation Gap,f:Bedrock Slope Limit,f:Bedrock Slope Gap,f:Sediment Capacity,f:Deposition Rate,f:Erosion Rate,f:Particle Inertia Factor,b:Deposition Only Mode,f:Velocity Drag Rate,b:Enable Bedrock Resistance,b:Enable Directional Bias,b:Enable Ridge Forcing,f:Evaporation Rate,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Particle Density,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Ridge Height,f:Ridge Spatial Frequency,s:Seed
+Erosion/Hydraulic|HydraulicProcedural|h:input,h:angle_shift,h:kp_multiplier,h:noise_x,h:noise_y,h:mask|h:output,h:ridge_mask|f:Slope Angle Shift,b:Enable Sediment Deposition,f:Erosion Strength,f:Deposition Strength,b:Enable Base Noise,e:Erosion Profile Type,f:Erosion Profile Sharpness,b:Exclude Ridge Erosion,f:Gradient Response Exponent,f:Gradient Scaling Ratio,f:Spatial Frequency,f:Lacunarity,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Noise Amplitude,i:Octaves,f:Persistence,f:Phase Smoothing Factor,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:Reference Talus
+Erosion/Hydraulic|HydraulicSaleve|h:input,h:dx,h:dy,h:mask|h:output|i:Control Points Count,f:Deposition Radius,b:Activate,f:Spatial Frequency,f:Amplitude,e:Type,s:Seed,f:Smoothness,f:Drainage Noise Strength,b:Enable Smoothing,f:Sediment Deposition Strength,f:Shape Preservation Strength,e:Interpolation Method,f:Drainage Exponent,i:Max. Iterations,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:Terrain Shape Preservation,s:Seed,f:Maximum Slope (Domain Center),f:Minimum Slope (Domain Border),f:Influence Exponent,f:Fine Erosion Strength,f:Erosion Strength,f:Convergence Tolerance,b:Uniform Slope Limiter,f:Uplift Rate
+Erosion/Hydraulic|HydraulicStreamLog|h:input,h:mask|h:output,h:erosion,h:deposition,h:flow_map|f:Erosion Strength,f:Deposition Radius,f:Sediment Amount Scale,f:Influence Power,f:Prefilter Radius,f:Influence Scale,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Water Saturation Threshold,f:Slope Threshold
+Erosion/Hydraulic|Rifts|h:input,h:dx,h:dy,h:mask|h:output|f:amplitude,f:angle,b:apply_mask,v:center,f:clamp_vmin,b:Activate,f:Spatial Frequency,f:Amplitude,e:Type,s:Seed,f:Smoothness,f:elevation_noise_amp,f:elevation_noise_shift,f:k_smooth_bottom,f:k_smooth_top,w:Spatial Frequency,b:mask_activate,f:mask_gain,f:mask_gamma,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radial_spread_amp,f:remap_vmin,b:reverse_mask,s:Seed
+Erosion/Stratify|Strata|h:input,h:mask|h:output|f:angle,b:apply_elevation_mask,b:apply_ridge_mask,b:enable_ridge_noise,f:gamma,f:gamma_noise_ratio,f:kz,f:Lacunarity,b:linear_gamma,b:mask_activate,f:mask_gain,f:mask_gamma,b:mask_inverse,f:mask_radius,e:mask_type,f:noise_amp,w:Spatial Frequency,i:Octaves,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:ridge_angle_shift,f:ridge_clamp_vmin,f:ridge_noise_amp,w:ridge_noise_kw,f:ridge_remap_vmin,s:Seed,f:slope
+Erosion/Stratify|StrataCells|h:input,h:noise_x,h:noise_y,h:mask|h:output|b:Use Absolute Displacement,f:Strata Strength,f:Orientation Angle,b:Enable Base Noise,f:Longitudinal Sharpness,f:Lateral Sharpness,w:Spatial Frequency,f:Lacunarity,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Base Noise Amplitude,f:Feature Occurrence Probability,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed
+Erosion/Stratify|StrataPlates|h:input,h:dx,h:dy,h:mask|h:output|i:Direction Count,i:Direction Offset,b:Activate,f:Spatial Frequency,f:Amplitude,e:Type,s:Seed,f:Smoothness,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Mix Ratio,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:Random Directions,s:Seed,f:Skew,f:Slope
+Erosion/Stratify|StrataTerrace|h:input,h:noise,h:mask|h:output|f:Profile Gamma,f:Gamma Noise Influence,f:Number of Strata,b:Use Linear Terrace Profile,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed
+Erosion/Water|CoastalErosionDiffusion|h:elevation_in,h:water_depth_in,h:mask|h:elevation,h:water_depth,h:water_mask|f:Additional Depth,i:Iterations
+Erosion/Water|CoastalErosionProfile|h:noise,h:elevation_in,h:water_depth_in,h:mask|h:elevation,h:water_depth,h:scarp_mask,h:shore_mask|b:Enable Shore Smoothing,b:Activate,f:Spatial Frequency,f:Amplitude,e:Type,s:Seed,f:Smoothness,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,i:Iterations,f:Scarp Extent,f:Scarp Mask Transition,f:Ground Shore Width,f:Water Shore Width Ratio,f:Shore Slope,b:Solid Shore Mask
+Export|ExportAsset|h:elevation,t:texture,t:normal map details,h:mask||b:Add Project Name as Prefix,b:Auto Export on Node Update,e:Blending Method,f:Normal Map Scale,f:Elevation Scale,e:Export Format,p:Export File,f:Max Error,e:Mesh Type
+Export|ExportCloud|c:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:fname
+Export|ExportCloudToPly|c:cloud,v:point_data1,v:point_data2,v:point_data3||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:fname,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin
+Export|ExportHeightmap|h:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:Filename,e:Force Export Shape,e:File Format
+Export|ExportNormalMap|h:input||b:16bit,b:Add Project Name as Prefix,b:Auto Export on Node Update,p:fname
+Export|ExportPath|p:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:fname
+Export|ExportPointsToPly|v:point_data1,v:point_data2,v:point_data3,v:x,v:y,v:z||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:fname,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin
+Export|ExportTexture|t:texture||b:16 bit,b:Add Project Name as Prefix,b:Auto Export on Node Update,p:fname
+Export|ExportTiled|h:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,e:PNG Bit Depth,p:fname,i:Leading Zeroes,b:Overlapping Edges,b:Reverse y-indexing,i:Nb. of Tiles (x),i:Nb. of Tiles (y)
+Export|ImportHeightmap||h:output|b:Clip Range,b:Flip Y,p:Filename,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:Sampling Method
+Export|ImportTexture||t:texture|b:flip_y,p:fname
+Filter|PostProcess|h:in|h:out|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Filter|ProjectTalus|h:input,h:mask|h:output|i:Propagation Direction (D8),b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Slope
+Filter|SpectralEqualizer|h:input,h:mask|h:output|b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radius Max.,f:Radius Min.
+Filter/Advanced Filters|FillTalus|h:input,h:seed_mask|h:output|i:Radius Search,f:noise_ratio,s:Seed,f:slope
+Filter/Range|Clamp|h:input|h:output|r:Clamp,f:K Max,f:K Min,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:Remap,b:Smooth Max,b:Smooth Min
+Filter/Range|ClampOblique|h:input|h:output|f:Angle,v:Center,f:Smoothing,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Slope,b:Clamp Mode,f:Clamp Value
+Filter/Range|Remap|h:input|h:output|r:remap
+Filter/Range|Rescale|h:input|h:output|b:centered,f:scaling
+Filter/Range|ShiftElevation|h:input|h:output|f:shift
+Filter/Recast|ExpandShrink|h:input,k:kernel,h:mask|h:output|i:iterations,e:kernel,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,b:shrink
+Filter/Recast|Fold|h:input|h:output|i:iterations,f:k
+Filter/Recurve|Equalize|h:input,h:reference,h:mask|h:output|b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Filter/Recurve|Gain|h:input,h:mask|h:output|f:Gain,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Filter/Recurve|GammaCorrection|h:input,h:mask|h:output|f:Gamma Exponent,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Filter/Recurve|GammaCorrectionLocal|h:input,h:mask|h:output|f:Gamma Exponent,f:Smoothing,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radius
+Filter/Recurve|Plateau|h:input,h:mask|h:output|f:factor,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius
+Filter/Recurve|Recurve|h:input,h:mask|h:output|
+Filter/Recurve|RecurveKura|h:input,h:mask|h:output|f:a,f:b
+Filter/Recurve|ReverseAboveThreshold|h:input,h:threshold,h:mask|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:scaling,f:threshold_value,f:transition_extent
+Filter/Recurve|Saturate|h:input|h:output|f:k_smoothing,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,r:range
+Filter/Smoothing|DirectionalBlur|h:input,h:angle,h:mask|h:output|f:angle,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,i:steps
+Filter/Smoothing|Laplace|h:input,h:mask|h:output|i:iterations,f:sigma
+Filter/Smoothing|Median3x3|h:input,h:mask|h:output|b:GPU
+Filter/Smoothing|SmoothCpulse|h:input,h:mask|h:output|b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radius
+Filter/Smoothing|SmoothFill|h:input,h:mask|h:output,h:deposition|f:k,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,b:normalized_map,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radius
+Filter/Smoothing|SmoothFillHoles|h:input,h:mask|h:output|b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius
+Filter/Smoothing|SmoothFillSmearPeaks|h:input,h:mask|h:output|b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius
+Geometry/Cloud|Cloud|h:background|c:cloud|
+Geometry/Cloud|CloudFromCsv||c:cloud|p:fname
+Geometry/Cloud|CloudLattice||c:cloud|w:jitter_ratio,i:npoints,r:remap,s:Seed,w:stagger_ratio
+Geometry/Cloud|CloudMerge|c:cloud1,c:cloud2|c:cloud|
+Geometry/Cloud|CloudRandom||c:cloud|e:method,i:npoints,r:remap,s:Seed
+Geometry/Cloud|CloudRandomDensity|h:density|c:cloud|i:npoints,r:remap,s:Seed
+Geometry/Cloud|CloudRandomDistance|h:density|c:cloud|f:distance_max,f:distance_min,r:remap,s:Seed
+Geometry/Cloud|CloudRandomPowerLaw||c:cloud|f:alpha,f:distance_max,f:distance_min,r:remap,s:Seed
+Geometry/Cloud|CloudRandomWeibull||c:cloud|f:distance_min,f:k,f:lambda,r:remap,s:Seed
+Geometry/Cloud|CloudRemapValues|c:input|c:output|r:remap
+Geometry/Cloud|CloudSDF|h:dx,h:dy,c:cloud|h:sdf|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Geometry/Cloud|CloudSetValuesFromBorderDistance|c:cloud|c:out|
+Geometry/Cloud|CloudSetValuesFromHeightmap|c:cloud,h:heightmap|c:out|
+Geometry/Cloud|CloudSetValuesFromMinDistance|c:cloud|c:out|
+Geometry/Cloud|CloudShuffle|c:input|c:output|f:dv,f:dx,f:dy,s:Seed
+Geometry/Cloud|CloudToArrayInterp|h:dx,h:dy,c:cloud|h:heightmap|e:Interpolation Method
+Geometry/Cloud|CloudToPath|c:cloud|p:path|b:closed,b:reorder_nns
+Geometry/Cloud|CloudToVectors|c:cloud|v:v,v:x,v:y|
+Geometry/Path|FindCutPath|h:input|p:path|e:End Boundary,b:Favor Boundary Center,b:Favor Lower Elevation,b:Favor Sinks (Local Minima),f:Midpoint Radius,s:Seed,b:Enable Path Smoothing,i:Samples,e:Start Boundary,i:Search Steps
+Geometry/Path|Path|h:background|p:path|b:Closed Path
+Geometry/Path|PathDecimate|p:input|p:path|i:Point Count Target
+Geometry/Path|PathDig|h:input,p:path|h:output|f:decay,f:depth,f:flattening_radius,b:force_downhill,f:width
+Geometry/Path|PathFind|h:heightmap,h:mask nogo,p:waypoints|p:path|f:distance_exponent,i:downsampling,f:elevation_ratio
+Geometry/Path|PathFractalize|p:input|p:output|i:Iterations,i:Orientation,f:Persistence,b:Remove Geometric Loops,s:Random Seed,f:Sigma
+Geometry/Path|PathFromCsv||p:path|p:fname
+Geometry/Path|PathInflate|p:input|p:path|b:Enable Resampling,f:Inflation Radius,f:Step Size
+Geometry/Path|PathMeanderize|p:input|p:output|i:Edge Divisions,i:Solver Iterations,f:Noise Ratio,f:Meander Ratio,b:Remove Geometric Loops,s:Seed
+Geometry/Path|PathResample|p:input|p:path|b:Close Path,i:Sampling Rate,f:Step Size,b:Enable Decimation,e:Interpolation
+Geometry/Path|PathSDF|h:dx,h:dy,p:path|h:sdf|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Geometry/Path|PathShuffle|p:input|p:output|f:dv,f:dx,f:dy,s:Seed
+Geometry/Path|PathSmooth|p:input|p:output|f:averaging_intensity,f:inertia,i:navg
+Geometry/Path|PathToCloud|p:path|c:cloud|
+Geometry/Path|PathToHeightmap|p:path|h:heightmap|b:filled,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Hydrology|FlatbedCarve|h:input,p:path,h:dr|h:output,h:mask|f:Bed Half-Width,f:Bed Depth,f:Falloff Width Ratio,f:Outer Linear Slope,b:Preserve Bed Shape,e:Profile Type,f:Profile Sharpness,f:Bed Base Height
+Hydrology|FloodingFromBoundaries|h:input|h:water_depth|f:elevation,b:from_east,b:from_north,b:from_south,b:from_west
+Hydrology|FloodingFromPoint|h:elevation,c:cloud|h:water_depth|f:depth_min
+Hydrology|FloodingLakeSystem|h:elevation|h:water_depth|f:mininal_radius
+Hydrology|FloodingUniformLevel|h:input|h:water_depth|f:Elevation
+Hydrology|FlowSimulation|h:elevation,h:depth_map,h:water_depth_in|h:water_depth|b:Remove Small Flow Regions,e:Predefined Depth Map,f:Dry-Out Threshold Ratio,f:Simulation Duration,b:Enable Flux Diffusion,f:Flux Diffusion Strength,b:Enable Filtering,f:Filter Radius,f:Minimum Lake Radius,i:Solver Iteration Stride,f:Initial Water Depth
+Hydrology|FlowSimulationViscous|h:depth_in,h:depth_map,h:elevation_in|h:elevation,h:depth|e:Predefined Depth Map,f:Filter Radius,f:Flow Power,f:Initial Material Depth,b:Enable Post Filtering,b:Rebase Depth to Zero,f:Simulation Duration,i:Solver Iteration Stride
+Hydrology|MergeWaterDepths|h:depth1,h:depth2|h:water_depth|f:k_smooth
+Hydrology|SnowMeltingMap|h:elevation|h:melting_map|f:Aspect Strength,f:Elevation Exponent,f:Elevation Strength,r:Melt Elevation Range,f:Slope Exponent,f:Slope Strength,f:Sun Azimuth,f:Sun Zenith
+Hydrology|SnowSimulation|h:depth_map,h:elevation_in,h:melting_map,h:snow_depth_in|h:elevation,h:snow_depth|e:Predefined Depth Map,f:Simulation Duration,f:Depth Stiffening,f:Depth Repose Boost,f:Melting Strength,f:Avalanche Strength,f:Thermal Creep Strength,b:Enable Thermal Relaxation,b:Rebase Snow to Zero,f:Snow Amount,i:Solver Stride,f:Base Repose Slope,f:Thermal Repose Ratio
+Hydrology|WaterDepthDryOut|h:depth,h:mask|h:water_depth|f:dry_out_ratio
+Hydrology|WaterDepthFromMask|h:elevation,h:water_mask|h:water_depth|i:Max Iterations,f:Mask Activation Threshold,f:Relaxation Factor,f:Convergence Tolerance
+Hydrology|WaterElevationFromDepth|h:elevation,h:water_depth|h:water_elevation|
+Hydrology|WaterMask|h:elevation,h:water_depth|h:mask|f:Additional Water Depth,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Math|RadialDisplacementToXy|h:dr|h:dx,h:dy|v:center,f:smoothing
+Math|RotateDisplacement|h:delta|h:dx,h:dy|f:angle
+Math/Base|Abs|h:input|h:output|f:vshift
+Math/Base|AbsSmooth|h:input|h:output|f:mu,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:vshift
+Math/Base|Cos|h:input|h:output|f:frequency,f:phase_shift,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Math/Base|GaussianDecay|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:sigma
+Math/Base|Inverse|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Math/Base|Lerp|h:a,h:b,h:t|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:Swap Inputs,f:Blend Factor 't' (a -> b)
+Math/Base|Smoothstep|h:input|h:output|e:order
+Math/Convolution|ConvolveSVD|h:input,k:kernel|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,i:rank
+Math/Gradient|Gradient|h:input|h:dx,h:dy|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Math/Gradient|GradientAngle|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:smoothing_radius
+Math/Gradient|GradientNorm|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Math/Gradient|GradientTalus|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Operator/Blend|Blend|h:input 1,h:input 2|h:output|e:Method,f:input1_weight,f:input2_weight,f:k,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,b:swap_inputs
+Operator/Blend|Blend3|h:input 1,h:input 2,h:input 3|h:output|e:blending_method1,e:blending_method2,f:input1_weight,f:input2_weight,f:input3_weight,f:k1,f:k2,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius1,f:radius2,b:swap_inputs_12,b:swap_inputs_23
+Operator/Blend|BlendPoissonBf|h:input 1,h:input 2,h:mask|h:output|i:iterations,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Operator/Blend|Mixer|h:input 1,h:input 2,h:input 3,h:input 4,h:t|h:output|f:gain_factor,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Operator/Blend|Transfer|h:source,h:target|h:output|f:amplitude,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,b:target_prefiltering
+Operator/Resynthesis|QuiltingBlend|h:input 1,h:input 2,h:input 3,h:input 4|h:output|f:filter_width_ratio,f:overlap,b:patch_flip,b:patch_rotate,b:patch_transpose,f:patch_width,s:Seed
+Operator/Resynthesis|QuiltingExpand|h:input|h:output|f:expansion_ratio,f:filter_width_ratio,f:overlap,b:patch_flip,b:patch_rotate,b:patch_transpose,f:patch_width,s:Seed
+Operator/Resynthesis|QuiltingShuffle|h:input|h:output|f:filter_width_ratio,f:overlap,b:patch_flip,b:patch_rotate,b:patch_transpose,f:patch_width,s:Seed
+Operator/Tiling|MakePeriodic|h:input|h:output|f:overlap,e:periodicity_type
+Operator/Tiling|MakePeriodicStitching|h:input|h:output|f:overlap
+Operator/Transform|Rotate|h:input|h:output|f:angle,b:zoom_in
+Operator/Transform|Translate|h:input,h:dx,h:dy|h:output|v:center,b:periodic
+Operator/Transform|Warp|h:input,h:dx,h:dy|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:scaling.x,f:scaling.y
+Operator/Transform|Zoom|h:input,h:dx,h:dy|h:output|v:center,b:periodic,b:remap,f:zoom_factor
+Primitive/Authoring|Brush|h:background|h:out|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Primitive/Authoring|Ridgelines|h:dx,h:dy,p:path|h:heightmap|f:k_smoothing,f:talus_global,f:vmin,f:width
+Primitive/Coherent|GaborWaveFbm|h:dx,h:dy,h:control,h:envelope,h:angle|h:output|f:angle,f:angle_spread_ratio,w:Spatial Frequency,f:Lacunarity,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:Weight
+Primitive/Coherent|Gavoronoise|h:dx,h:dy,h:control,h:envelope,h:angle|h:output|f:amplitude,f:angle,f:angle_spread_ratio,f:branch_strength,w:Spatial Frequency,w:kw_multiplier,f:Lacunarity,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:slope_strength,f:z_cut_max,f:z_cut_min
+Primitive/Coherent|HemisphereFieldFbm|h:dx,h:dy,h:envelope,h:density,h:dr,h:size|h:output|f:amplitude_random_ratio,f:density,f:jitter.x,f:jitter.y,w:Spatial Frequency,f:Lacunarity,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:rmax,f:rmin,s:Seed,f:shift
+Primitive/Coherent|Noise|h:dx,h:dy,h:envelope|h:out|w:Spatial Frequency,e:Type,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed
+Primitive/Coherent|NoiseFbm|h:dx,h:dy,h:control,h:envelope|h:output|w:Spatial Frequency,f:Lacunarity,e:Type,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:Weight
+Primitive/Coherent|NoiseIq|h:dx,h:dy,h:control,h:envelope|h:output|f:gradient_scale,w:Spatial Frequency,f:Lacunarity,e:Type,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:Weight
+Primitive/Coherent|NoiseJordan|h:dx,h:dy,h:control,h:envelope|h:output|f:gradient_scale,w:Spatial Frequency,f:Lacunarity,e:Type,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:Weight
+Primitive/Coherent|NoiseParberry|h:dx,h:dy,h:control,h:envelope|h:output|w:Spatial Frequency,f:Lacunarity,f:mu,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:Weight
+Primitive/Coherent|NoisePingpong|h:dx,h:dy,h:control,h:envelope|h:output|w:Spatial Frequency,f:Lacunarity,e:Type,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:Weight
+Primitive/Coherent|NoiseRidged|h:dx,h:dy,h:control,h:envelope|h:output|f:k_smoothing,w:Spatial Frequency,f:Lacunarity,e:Type,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:Weight
+Primitive/Coherent|NoiseSwiss|h:dx,h:dy,h:control,h:envelope|h:output|w:Spatial Frequency,f:Lacunarity,e:Type,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:warp_scale,f:Weight
+Primitive/Coherent|Phasor|h:angle,h:noise_x,h:noise_y|h:phasor_fbm|f:Angle Offset,f:Profile Sharpness,f:Spatial Frequency,f:Lacunarity,i:Octaves,f:Persistence,f:Phase Transition Smoothing,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:Waveform Profile,s:Seed,f:Weight
+Primitive/Coherent|PolygonField|h:dx,h:dy,h:envelope,h:density,h:dr,h:size|h:output|f:clamping_dist,f:clamping_k,f:density,f:jitter.x,f:jitter.y,w:Spatial Frequency,i:n_vertices_max,i:n_vertices_min,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:rmax,f:rmin,s:Seed,f:shift
+Primitive/Coherent|PolygonFieldFbm|h:dx,h:dy,h:envelope,h:density,h:dr,h:size|h:output|f:clamping_dist,f:clamping_k,f:density,f:jitter.x,f:jitter.y,w:Spatial Frequency,f:Lacunarity,i:n_vertices_max,i:n_vertices_min,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:rmax,f:rmin,s:Seed,f:shift
+Primitive/Coherent|Stamping|c:cloud,k:kernel|h:output|e:blend_method,f:k_smoothing,b:kernel_flip,f:kernel_radius,b:kernel_rotate,b:kernel_scale_amplitude,b:kernel_scale_radius,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed
+Primitive/Coherent|Vorolines|h:dx,h:dy,h:envelope|h:out|f:angle,f:angle_span,f:density,f:exp_sigma,f:k_smoothing,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:return_type,s:Seed,b:sqrt_output
+Primitive/Coherent|VorolinesFbm|h:dx,h:dy,h:envelope|h:out|f:angle,f:angle_span,f:density,f:exp_sigma,f:k_smoothing,f:Lacunarity,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:return_type,s:Seed,b:sqrt_output,f:Weight
+Primitive/Coherent|Voronoi|h:dx,h:dy,h:control,h:envelope|h:out|f:exp_sigma,f:jitter.x,f:jitter.y,f:k_smoothing,w:Spatial Frequency,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,b:sqrt_output
+Primitive/Coherent|VoronoiFbm|h:dx,h:dy,h:control,h:envelope|h:output|f:exp_sigma,f:jitter.x,f:jitter.y,f:k_smoothing,w:Spatial Frequency,f:Lacunarity,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,b:sqrt_output,f:Weight
+Primitive/Coherent|Voronoise|h:dx,h:dy,h:envelope|h:output|w:Spatial Frequency,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:u,f:v
+Primitive/Coherent|Vororand|h:dx,h:dy,h:envelope,c:cloud|h:out|f:density,f:exp_sigma,f:k_smoothing,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:return_type,s:Seed,b:sqrt_output,f:variability
+Primitive/Coherent|WaveletNoise|h:dx,h:dy,h:control,h:envelope|h:output|f:density,w:Spatial Frequency,f:kw_multiplier,f:Lacunarity,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed,f:vorticity,f:Weight
+Primitive/Function|Bump|h:dx,h:dy,h:control,h:envelope|h:output|v:center,f:gain,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Primitive/Function|BumpLorentzian|h:dx,h:dy,h:control,h:envelope|h:output|v:center,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,f:width_factor
+Primitive/Function|Cone|h:dx,h:dy,h:envelope|h:output|f:apex_elevation,v:center,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:slope,b:smooth_profile
+Primitive/Function|ConeComplex|h:dx,h:dy,h:control,h:envelope|h:output|f:alpha,f:bias_amp,f:bias_angle,f:bias_exponent,v:center,f:erosion_delta,e:erosion_profile,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radial_waviness_amp,f:radial_waviness_kw,f:radius,b:smooth_profile,f:valley_amp,f:valley_angle0,f:valley_decay_ratio,i:valley_nb
+Primitive/Function|ConeSigmoid|h:dx,h:dy,h:envelope|h:output|f:alpha,v:center,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius
+Primitive/Function|Constant||h:output|f:value
+Primitive/Function|GaussianPulse|h:dx,h:dy,h:control,h:envelope|h:output|v:center,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius
+Primitive/Function|Paraboloid|h:dx,h:dy,h:envelope|h:output|f:a,f:angle,f:b,v:center,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:reverse_x,b:reverse_y,f:v0
+Primitive/Function|Slope|h:dx,h:dy,h:control|h:output|f:angle,v:center,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:talus_global
+Primitive/Function|Step|h:dx,h:dy,h:control,h:envelope|h:output|f:angle,v:center,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:slope
+Primitive/Function|WaveDune|h:envelope,h:dr|h:output|f:angle,f:kw,f:phase_shift,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:xbottom,f:xtop
+Primitive/Function|WaveSine|h:envelope,h:dr|h:output|f:angle,f:kw,f:phase_shift,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Primitive/Function|WaveSquare|h:envelope,h:dr|h:output|f:angle,f:kw,f:phase_shift,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Primitive/Function|WaveTriangular|h:envelope,h:dr|h:output|f:angle,f:kw,f:phase_shift,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:slant_ratio
+Primitive/Geological|Badlands|h:dx,h:dy,h:envelope|h:out|f:angle,f:base_noise_amp,f:elevation,f:k_smoothing,w:Spatial Frequency,i:Octaves,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:rugosity,s:Seed
+Primitive/Geological|BasaltField|h:dx,h:dy,h:envelope|h:out|b:flatten_activate,f:flatten_amp,f:flatten_kw_ratio,w:Spatial Frequency,f:large_scale_amp,f:large_scale_gain,f:large_scale_warp_amp,f:medium_scale_amp,f:medium_scale_gain,f:medium_scale_kw_ratio,f:medium_scale_warp_amp,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:rugosity_amp,f:rugosity_kw_ratio,s:Seed,f:small_scale_amp,f:small_scale_kw_ratio,f:small_scale_overlay_amp,f:warp_kw
+Primitive/Geological|Crater|h:envelope,h:noise|h:output,h:crater_mask|f:Rotation Angle,f:Asymmetry Ratio,v:Center,f:Central Peak Extent,f:Central Peak Height,b:Activate,f:Spatial Frequency,f:Amplitude,e:Type,s:Seed,f:Smoothness,f:Elevation Offset,f:Inner Basin Depth,f:Inner Basin Falloff,f:Rim Falloff,f:Rim Width,f:Rim Height,i:Terrace Count,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Crater Radius,f:Terrace Sharpness,f:Terrace Extent,f:Terrace Persistence
+Primitive/Geological|Island|h:dr,h:land_mask|h:water_depth,h:inland_mask,h:out|f:Elevation Scaling Factor,f:Smoothing Radius,f:Smoothing Coefficient,f:Lee-Side Amplitude,f:Lee-Side Angle,f:Amplitude,f:Direction Angle,f:Smoothing Coefficient,w:Spatial Frequency,i:Octaves,f:Rugosity,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radial Noise Intensity,f:Radial Profile Gain,s:Seed,f:Apex Slope,f:Upper Slope Limit,f:Lower Slope Limit,f:Slope Noise Intensity,f:Shoreline Slope,f:Uplift Amplitude,f:Water Decay Rate,f:Water Depth Level
+Primitive/Geological|IslandLandMask||h:out|v:center,f:displacement,f:kw,f:Lacunarity,e:Type,i:Octaves,f:Persistence,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,s:Seed,f:Weight
+Primitive/Geological|MountainCone|h:dx,h:dy,h:envelope|h:out|f:angle,f:base_noise_amp,v:center,f:cone_alpha,f:elevation,f:gamma,f:k_smoothing,i:Octaves,f:peak_kw,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:ridge_amp,f:rugosity,f:scale,s:Seed
+Primitive/Geological|MountainInselberg|h:dx,h:dy,h:envelope|h:out|b:add_deposition,f:angle,f:base_noise_amp,f:bulk_amp,v:center,f:elevation,f:gamma,f:k_smoothing,i:Octaves,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:round_shape,f:rugosity,f:scale,s:Seed
+Primitive/Geological|MountainStump|h:dx,h:dy,h:envelope|h:out|b:add_deposition,f:angle,f:base_noise_amp,v:center,f:elevation,f:gamma,f:k_smoothing,i:Octaves,f:peak_kw,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:ridge_amp,f:rugosity,f:scale,s:Seed
+Primitive/Geological|MountainTibesti|h:dx,h:dy,h:envelope|h:out|b:add_deposition,f:angle,f:angle_spread_ratio,f:base_noise_amp,f:bulk_amp,v:center,f:elevation,f:gamma,i:Octaves,f:peak_kw,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:rugosity,f:scale,s:Seed
+Primitive/Geological|Multisteps|h:dx,h:dy,h:control,h:envelope|h:output|f:Rotation Angle,v:Center,f:Elevation Exponent,w:Spatial Frequency,f:Amplitude,f:Smoothness,i:Number of Steps,f:Outer Slope,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Step Width Ratio,f:Overall Scale,s:Seed,f:Transition Shape Gain
+Primitive/Geological|Plates|h:envelope|h:output|f:Amplitude,i:Propagation Direction (D8),w:Spatial Frequency,f:Frequency Scale,f:Mix,i:Octaves,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Smoothness,s:Seed,f:Slope
+Primitive/Geological|Rift|h:envelope,h:dr,h:offset|h:output,h:rift_mask|f:Angle,f:Axial Slope,f:Bottom Depth,f:Bottom Extent,e:Bottom Profile,f:Bottom Profile Sharpness,v:Center,f:Depth,b:Activate,f:Spatial Frequency,f:Amplitude,e:Type,s:Seed,f:Smoothness,f:Outer Slope,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:Profile,f:Profile Sharpness,f:Radius,b:Scale Radius with Depth
+Primitive/Geological|ShatteredPeak|h:dx,h:dy,h:envelope|h:out|b:add_deposition,f:angle,f:base_noise_amp,f:bulk_amp,v:center,f:elevation,f:gamma,f:k_smoothing,i:Octaves,f:peak_kw,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:rugosity,f:scale,s:Seed
+Primitive/Kernel|KernelCupola||k:kernel|b:normalize,f:r_cutoff,f:radius
+Primitive/Kernel|KernelDiskSmooth||k:kernel|b:normalize,f:r_cutoff,f:radius
+Primitive/Kernel|KernelGabor||k:kernel|f:angle,f:kw,b:normalize,f:radius
+Primitive/Kernel|KernelPrim||k:kernel|e:kernel,b:normalize,f:radius
+Primitive/Random|White|h:envelope|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed
+Primitive/Random|WhiteDensityMap|h:envelope,h:density|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed
+Primitive/Random|WhiteSparse|h:envelope|h:output|f:Density,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,s:Seed
+Routing|Broadcast|h:input|h:thru|t:tag
+Routing|Receive||h:output|e:tag
+Routing|Thru|h:input|h:output|b:block_update
+Routing|Toggle|h:input A,h:input B|h:output|b:toggle
+Terrain Features|Curvatures|h:input|h:mask|b:Approx. Algo.,e:Values Kept,e:Curvature Type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radius,f:Saturation Ratio
+Terrain Features|LocalMetrics|h:input|h:mask|e:Local Metric,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radius,f:Saturation Ratio
+Terrain Features|MorphologicalOperators|h:input|h:output|e:Operator,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,f:Saturation Ratio
+Terrain Features/Advanced|Rugosity|h:input|h:output|b:clamp_max,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,f:vc_max
+Terrain Features/Clustering|KmeansClustering2|h:feature 1,h:feature 2|h:output|i:nclusters,b:normalize_inputs,s:Seed,f:weights.x,f:weights.y
+Terrain Features/Clustering|KmeansClustering3|h:feature 1,h:feature 2,h:feature 3|h:output|i:nclusters,b:normalize_inputs,s:Seed,f:weights.x,f:weights.y,f:weights.z
+Terrain Features/ForTexturing|SelectSoilFlow|h:input|h:output|f:Clipping Ratio,f:Flow Distrib. Exponent,f:Flow Weight,f:Gradient Weight,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Gradient Radius,f:Ref. Talus
+Terrain Features/ForTexturing|SelectSoilRocks|h:input|h:output|e:Clamp Mode,f:Clamp Limit,f:Saturation Smoothing,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Max Radius,f:Min Radius,f:Saturation Limit,f:Smaller-Scale Influence,i:Sampling Steps
+Terrain Features/ForTexturing|SelectSoilWeathered|h:input|h:output|e:Curvature Clamp Mode,f:Curvature Clamp Limit,f:Curvature Weight,f:Gradient Gain,f:Gradient Weight,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Curvature Radius,f:Gradient Radius
+Terrain Features/Landform|ValleyWidth|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,b:ridge_select
+Terrain Features/Mask Operations|CombineMask|h:input 1,h:input 2|h:output|e:method,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:swap_inputs
+Terrain Features/Mask Operations|ScanMask|h:input|h:output|f:brightness,f:contrast,b:remap
+Terrain Features/Morphology|AreaRemove|h:input|h:output|f:Background Value,f:Minimum Radius
+Terrain Features/Morphology|DistanceTransform|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:reverse_input,f:threshold,e:transform_type
+Terrain Features/Morphology|MakeBinary|h:input|h:output|f:threshold
+Terrain Features/Morphology|RelativeDistanceFromSkeleton|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:search_radius,f:threshold
+Terrain Features/Morphology|Skeleton|h:input|h:output|f:threshold
+Terrain Features/Selector|SelectAngle|h:input|h:output|f:angle,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,f:sigma
+Terrain Features/Selector|SelectBlobLog|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius
+Terrain Features/Selector|SelectCavities|h:input|h:output|b:Enable Smoothing,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Selection Scale
+Terrain Features/Selector|SelectGt|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:value
+Terrain Features/Selector|SelectInterval|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:value1,f:value2
+Terrain Features/Selector|SelectInwardOutward|h:input|h:output|v:center,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Terrain Features/Selector|SelectMidrange|h:input|h:output|f:gain,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Terrain Features/Selector|SelectMultiband3|h:input|h:high,h:low,h:mid|f:overlap,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:ratio1,f:ratio2
+Terrain Features/Selector|SelectPulse|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:sigma,f:value
+Terrain Features/Selector|SelectRivers|h:input|h:output|f:clipping_ratio,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:talus_ref
+Terrain Features/Selector|SelectSlope|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius
+Terrain Features/Selector|SelectTransitions|h:input 1,h:input 2,h:blend|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Terrain Features/Selector|SelectValley|h:input|h:output|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:radius,b:ridge_select
+Texture|ColorAdjust|t:texture_in|t:texture_out|b:ACES Tonemap,b:AGX Tonemap,f:Contrast,f:Dither Amplitude,f:Exposure,b:Filmic Tonemap,f:Gamma,r:Levels,f:Saturation,f:Temperature
+Texture|ColorizeGradient|h:level,h:alpha,h:noise|t:texture|b:clamp_alpha,b:reverse_alpha,b:reverse_colormap
+Texture|ColorizeSolid|h:alpha|t:texture|f:Transparency
+Texture|MixNormalMap|t:normal map base,t:normal map detail|t:normal map|e:blending_method,f:detail_scaling
+Texture|MixTexture|t:texture1,t:texture2,t:texture3,t:texture4|t:texture|b:reset_output_alpha,b:use_sqrt_avg
+Texture|SetAlpha|h:alpha,h:noise,t:texture in|t:texture out|f:alpha,b:clamp,b:reverse
+Texture|TextureAdvectionParticle|t:input,h:elevation,h:advection_mask,h:mask|t:texture|f:advection_length,f:inertia,i:iterations,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:particle_density,b:post_filtering,f:post_filtering_sigma,b:reverse,s:Seed,f:value_persistence
+Texture|TextureQuiltingExpand|h:heightmap (guide),t:texture (guide),t:texture A,t:texture B,t:texture C,t:texture D|t:texture,h:heightmap,t:texture A out,t:texture B out,t:texture C out,t:texture D out|f:expansion_ratio,f:filter_width_ratio,f:overlap,b:patch_flip,b:patch_rotate,b:patch_transpose,f:patch_width,s:Seed
+Texture|TextureQuiltingShuffle|h:heightmap (guide),t:texture (guide),t:texture A,t:texture B,t:texture C,t:texture D|t:texture,h:heightmap,t:texture A out,t:texture B out,t:texture C out,t:texture D out|f:filter_width_ratio,f:overlap,b:patch_flip,b:patch_rotate,b:patch_transpose,f:patch_width,s:Seed
+Texture|TextureSelectColor|t:texture|h:mask|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Tolerance
+Texture|TextureSplitChannels|t:texture|h:A,h:B,h:G,h:R|
+Texture|TextureToHeightmap|t:texture|h:elevation|f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius
+Texture|TextureUvChecker||t:texture|e:size
