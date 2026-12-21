@@ -1,6 +1,7 @@
-//! The 3D viewer: a perspective camera over the heightmap, drawn on the GPU.
+//! The viewer: the terrain in perspective or as a flat map, with points and paths on it,
+//! drawn on the GPU.
 use super::document::Document;
-use super::field::{Field, Value};
+use super::field::{Field, Line, Picture, Points, Value};
 use crate::relief::gpu::{Attachments, DEPTH, SAMPLES};
 use astra::reactive::{Signal, signal};
 use astra::render::{
@@ -9,7 +10,7 @@ use astra::render::{
 };
 use astra::ui::{Element, Event, EventCx, Propagation};
 use astra::viewport::Viewport;
-use astra::{CursorIcon, Key, NamedKey, Point, PointerButton, ScrollDelta};
+use astra::{CursorIcon, Key, NamedKey, Point, PointerButton, Rect, ScrollDelta, Vec2};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,9 +56,51 @@ impl Eye {
     }
 }
 
-/// Everything the "Render settings" panel edits.
+/// What the flat map shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Map {
+    pub center: Point,
+    /// Its size as a share of the viewer's height.
+    pub zoom: f32,
+}
+impl Default for Map {
+    fn default() -> Self {
+        Self {
+            center: Point::new(0.5, 0.5),
+            zoom: 0.86,
+        }
+    }
+}
+impl Map {
+    /// The place in the unit square under a point of the viewer.
+    fn place(self, rect: Rect, at: Point) -> Point {
+        self.center + (at - rect.center()) * (rect.height().max(1.) * self.zoom).recip()
+    }
+    fn pan(&mut self, height: f32, by: Vec2) {
+        self.center = self.center + by * -(height.max(1.) * self.zoom).recip();
+        self.center = Point::new(self.center.x.clamp(0., 1.), self.center.y.clamp(0., 1.));
+    }
+    /// Keeps what is under the pointer where it is.
+    fn zoom_at(&mut self, rect: Rect, at: Point, steps: f32) {
+        let before = self.place(rect, at);
+        self.zoom = (self.zoom * 1.14f32.powf(steps)).clamp(0.2, 40.);
+        let after = self.place(rect, at);
+        self.center = self.center + (before - after);
+    }
+}
+/// Colours the flat map can show heights in.
+pub const PALETTES: [&str; 3] = ["Grey", "Land", "Heat"];
+
+/// Everything the "Render settings" panel and the "Viewer Type" menu edit.
 #[derive(Clone, Copy)]
 pub struct Options {
+    /// A flat map instead of the terrain in perspective.
+    pub flat: Signal<bool>,
+    pub map: Signal<Map>,
+    /// Index into [`PALETTES`].
+    pub palette: Signal<usize>,
+    /// Whether the flat map shows the light on the slopes.
+    pub relief: Signal<bool>,
     pub eye: Signal<Eye>,
     pub normals: Signal<bool>,
     pub wireframe: Signal<bool>,
@@ -78,6 +121,10 @@ pub struct Options {
 impl Options {
     pub fn new() -> Self {
         Self {
+            flat: signal(false),
+            map: signal(Map::default()),
+            palette: signal(0),
+            relief: signal(false),
             eye: signal(Eye::default()),
             normals: signal(false),
             wireframe: signal(false),
@@ -102,6 +149,11 @@ struct Scene {
     ground: Option<Arc<Field>>,
     water: Option<Arc<Field>>,
     color: Option<Value>,
+    bumps: Option<Arc<Picture>>,
+    path: Option<Arc<Line>>,
+    points: Option<Arc<Points>>,
+    /// The flat map, the colours of heights on it and whether it has relief.
+    map: Option<(Map, usize, bool)>,
     eye: Eye,
     height: f32,
     fov: f32,
@@ -118,12 +170,11 @@ struct Scene {
 fn same(a: &Option<Value>, b: &Option<Value>) -> bool {
     match (a, b) {
         (None, None) => true,
-        (Some(Value::Height(a)), Some(Value::Height(b))) => Arc::ptr_eq(a, b),
-        (Some(Value::Texture(a)), Some(Value::Texture(b))) => Arc::ptr_eq(a, b),
+        (Some(a), Some(b)) => a.same(b),
         _ => false,
     }
 }
-fn same_field(a: &Option<Arc<Field>>, b: &Option<Arc<Field>>) -> bool {
+fn shared<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -134,15 +185,18 @@ impl PartialEq for Scene {
     fn eq(&self, o: &Self) -> bool {
         let looks = |s: &Self| {
             (
-                (s.eye, s.height, s.fov, s.sun),
+                (s.eye, s.height, s.fov, s.sun, s.map),
                 (s.shadows, s.wireframe, s.normals, s.tonemap, s.plane),
                 (s.gamma, s.normal_scale),
             )
         };
         looks(self) == looks(o)
-            && same_field(&self.ground, &o.ground)
-            && same_field(&self.water, &o.water)
+            && shared(&self.ground, &o.ground)
+            && shared(&self.water, &o.water)
             && same(&self.color, &o.color)
+            && shared(&self.bumps, &o.bumps)
+            && shared(&self.path, &o.path)
+            && shared(&self.points, &o.points)
     }
 }
 
@@ -155,7 +209,7 @@ pub fn viewer(document: Document, options: Options) -> Element {
             .and_then(|value| value.height().cloned())
     };
     let view = Viewport::new(
-        "3D viewer",
+        "Terrain viewer",
         move |cx| {
             let o = options;
             if o.rotate.get() {
@@ -170,6 +224,19 @@ pub fn viewer(document: Document, options: Options) -> Element {
                 ground: field(1).filter(|_| o.terrain.get()),
                 water: field(5).filter(|_| o.water.get()),
                 color: document.layer(0).filter(|_| !o.bypass.get()),
+                bumps: match document.layer(2) {
+                    Some(Value::Texture(t)) => Some(t),
+                    _ => None,
+                },
+                path: match document.layer(3) {
+                    Some(Value::Path(line)) => Some(line),
+                    _ => None,
+                },
+                points: match document.layer(4) {
+                    Some(Value::Cloud(points)) => Some(points),
+                    _ => None,
+                },
+                map: (o.flat.get()).then(|| (o.map.get(), o.palette.get(), o.relief.get())),
                 eye: o.eye.get(),
                 height: o.height.get() as f32 * 0.45,
                 fov: (o.fov.get() as f32).to_radians(),
@@ -185,7 +252,7 @@ pub fn viewer(document: Document, options: Options) -> Element {
         },
         move |scene, frame| draw(&mut resources, scene, frame),
     )
-    .on_event(move |cx, event| navigation.input(options, cx, event));
+    .on_event(move |cx, event| navigation.input(document, options, cx, event));
     Element::new(view)
 }
 
@@ -195,7 +262,16 @@ struct Navigation {
     last: Option<std::time::Duration>,
 }
 impl Navigation {
-    fn input(&mut self, options: Options, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+    fn input(
+        &mut self,
+        document: Document,
+        options: Options,
+        cx: &mut EventCx<'_>,
+        event: &Event,
+    ) -> Propagation {
+        if options.flat.get_untracked() && !matches!(event, Event::AnimationFrame { .. }) {
+            return self.flat_input(document, options.map, cx, event);
+        }
         let eye = options.eye;
         match event {
             Event::AnimationFrame { elapsed } => {
@@ -240,11 +316,7 @@ impl Navigation {
             }
             Event::PointerUp { .. } | Event::WindowFocusLost | Event::FocusOut => self.drag = None,
             Event::Scroll { delta, .. } => {
-                let steps = match *delta {
-                    ScrollDelta::Lines { y, .. } => y,
-                    ScrollDelta::Pixels { y, .. } => y / 48.,
-                };
-                eye.update(|e| e.zoom(steps));
+                eye.update(|e| e.zoom(steps(*delta)));
             }
             Event::Key(k) if k.pressed => {
                 let (yaw, pitch) = match &k.key {
@@ -264,6 +336,75 @@ impl Navigation {
         }
         Propagation::Stop
     }
+
+    fn flat_input(
+        &mut self,
+        document: Document,
+        map: Signal<Map>,
+        cx: &mut EventCx<'_>,
+        event: &Event,
+    ) -> Propagation {
+        let rect = cx.rect();
+        match event {
+            Event::PointerDown { clicks: 2, .. } => map.set(Map::default()),
+            Event::PointerDown {
+                position, button, ..
+            } => {
+                self.drag = Some((*button, *position));
+                cx.set_cursor(CursorIcon::Grabbing);
+            }
+            Event::PointerMove { position } => {
+                if let Some((button, from)) = self.drag {
+                    self.drag = Some((button, *position));
+                    map.update(|m| m.pan(rect.height(), *position - from));
+                    cx.set_cursor(CursorIcon::Grabbing);
+                } else {
+                    // What is under the pointer.
+                    let p = map.get_untracked().place(rect, *position);
+                    let height = astra::reactive::untrack(|| document.layer(1));
+                    if let (true, Some(field)) = (
+                        (0. ..=1.).contains(&p.x) && (0. ..=1.).contains(&p.y),
+                        height.as_ref().and_then(Value::height),
+                    ) {
+                        document.status.set_if_changed(format!(
+                            "x {:.3}, y {:.3}, value {:.4}",
+                            p.x,
+                            1. - p.y,
+                            field.at(p.x, p.y)
+                        ));
+                    }
+                }
+            }
+            Event::PointerUp { .. } | Event::WindowFocusLost | Event::FocusOut => self.drag = None,
+            Event::Scroll {
+                delta, position, ..
+            } => {
+                map.update(|m| m.zoom_at(rect, *position, steps(*delta)));
+            }
+            Event::Key(k) if k.pressed => {
+                let by = match &k.key {
+                    Key::Named(NamedKey::ArrowLeft) => Vec2::new(24., 0.),
+                    Key::Named(NamedKey::ArrowRight) => Vec2::new(-24., 0.),
+                    Key::Named(NamedKey::ArrowUp) => Vec2::new(0., 24.),
+                    Key::Named(NamedKey::ArrowDown) => Vec2::new(0., -24.),
+                    Key::Named(NamedKey::Home) => {
+                        map.set(Map::default());
+                        return Propagation::Stop;
+                    }
+                    _ => return Propagation::Continue,
+                };
+                map.update(|m| m.pan(rect.height(), by));
+            }
+            _ => return Propagation::Continue,
+        }
+        Propagation::Stop
+    }
+}
+fn steps(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Lines { y, .. } => y,
+        ScrollDelta::Pixels { y, .. } => y / 48.,
+    }
 }
 
 /// The largest number of mesh vertices along a side; finer detail is in the shading.
@@ -273,19 +414,61 @@ struct Maps {
     ground: Arc<Field>,
     water: Option<Arc<Field>>,
     color: Option<Value>,
+    bumps: Option<Arc<Picture>>,
     mesh: usize,
     indices: wgpu::Buffer,
     /// Of the surface, and of the surface with its walls.
     counts: [u32; 2],
     group: wgpu::BindGroup,
 }
+/// The points and paths as instances of a line.
+struct Marks {
+    path: Option<Arc<Line>>,
+    points: Option<Arc<Points>>,
+    buffer: Option<wgpu::Buffer>,
+    count: u32,
+}
+/// Start and radius, end, colour.
+type Instance = [[f32; 4]; 3];
+fn instances(path: Option<&Line>, points: Option<&Points>) -> Vec<Instance> {
+    // Pieces short enough to follow the ground.
+    const PIECE: f32 = 1. / 96.;
+    const LINE: [f32; 4] = [1., 0.72, 0.42, 1.];
+    const KNOT: [f32; 4] = [1., 0.86, 0.70, 1.];
+    const DOT: [f32; 4] = [0.55, 0.91, 0.99, 1.];
+    let mut out = Vec::new();
+    for (a, b) in path.into_iter().flat_map(Line::segments) {
+        let length = (a[0] - b[0]).hypot(a[1] - b[1]);
+        let count = (length / PIECE).ceil().clamp(1., 400.) as usize;
+        let at = |i: usize| -> [f32; 3] {
+            let t = i as f32 / count as f32;
+            std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+        };
+        for i in 0..count {
+            let ([x, y, z], [u, v, w]) = (at(i), at(i + 1));
+            out.push([[x, y, z, 1.3], [u, v, w, 0.], LINE]);
+        }
+    }
+    let dot = |[x, y, z]: [f32; 3], radius, color| [[x, y, z, radius], [x, y, z, 0.], color];
+    // Knots only where they leave room to see the line.
+    if let Some(line) = path.filter(|l| l.points.len() <= 64) {
+        out.extend(line.points.iter().map(|&p| dot(p, 2.8, KNOT)));
+    }
+    if let Some(points) = points {
+        let radius = if points.len() > 2000 { 2.2 } else { 3.6 };
+        out.extend(points.iter().map(|&p| dot(p, radius, DOT)));
+    }
+    out
+}
 struct Resources {
     device: wgpu::Device,
     attachments: Attachments,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    marker: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     maps: Option<Maps>,
+    marks: Marks,
 }
 
 fn texture(
@@ -329,13 +512,8 @@ fn colors(gpu: (&wgpu::Device, &wgpu::Queue), value: Option<&Value>) -> wgpu::Te
     let byte = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u8;
     let (n, data) = match value {
         None => (1, vec![255; 4]),
-        Some(Value::Texture(t)) => (
-            t.0,
-            t.1.iter()
-                .flat_map(|&[r, g, b]| [byte(r), byte(g), byte(b), 255])
-                .collect(),
-        ),
-        Some(Value::Height(f)) => {
+        Some(Value::Texture(t)) => (t.n, t.data.iter().flatten().copied().map(byte).collect()),
+        Some(Value::Height(f) | Value::Kernel(f)) => {
             let (lo, hi) = f.range();
             let span = (hi - lo).max(1e-6);
             let grey = f.data.iter().flat_map(|v| {
@@ -344,6 +522,7 @@ fn colors(gpu: (&wgpu::Device, &wgpu::Queue), value: Option<&Value>) -> wgpu::Te
             });
             (f.n, grey.collect())
         }
+        Some(_) => (1, vec![255; 4]),
     };
     texture(gpu, n, wgpu::TextureFormat::Rgba8Unorm, &data)
 }
@@ -380,6 +559,7 @@ impl Resources {
                 map(1),
                 map(2),
                 map(3),
+                map(4),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -387,53 +567,88 @@ impl Resources {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Heightmap viewer"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: SAMPLES,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: GpuFrame::FORMAT,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Heightmap viewer"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: GpuFrame::FORMAT,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let instance = wgpu::VertexBufferLayout {
+            array_stride: size_of::<Instance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
+        };
         Self {
             device: device.clone(),
             attachments: Attachments::new(device, width, height),
             layout,
-            pipeline,
+            pipeline: pipeline("vertex", "fragment", &[]),
+            marker: pipeline("mark", "mark_color", &[Some(instance)]),
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Heightmap viewer"),
-                size: 7 * 16,
+                size: 10 * 16,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
             maps: None,
+            marks: Marks {
+                path: None,
+                points: None,
+                buffer: None,
+                count: 0,
+            },
         }
+    }
+
+    fn mark(&mut self, scene: &Scene) {
+        let marks = &self.marks;
+        if shared(&marks.path, &scene.path) && shared(&marks.points, &scene.points) {
+            return;
+        }
+        let list = instances(scene.path.as_deref(), scene.points.as_deref());
+        self.marks = Marks {
+            path: scene.path.clone(),
+            points: scene.points.clone(),
+            buffer: (!list.is_empty()).then(|| {
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Points and paths"),
+                        contents: bytemuck::cast_slice(&list),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    })
+            }),
+            count: list.len() as u32,
+        };
     }
 
     fn update(&mut self, queue: &wgpu::Queue, scene: &Scene) {
@@ -448,8 +663,9 @@ impl Resources {
                 .ground
                 .as_ref()
                 .is_none_or(|g| Arc::ptr_eq(g, &m.ground))
-                && same_field(&m.water, &scene.water)
+                && shared(&m.water, &scene.water)
                 && same(&m.color, &scene.color)
+                && shared(&m.bumps, &scene.bumps)
         });
         if current {
             return;
@@ -470,6 +686,16 @@ impl Resources {
             heights(gpu, Some(&ground)),
             heights(gpu, scene.water.as_deref()),
             colors(gpu, scene.color.as_ref()),
+            match &scene.bumps {
+                Some(t) => colors(gpu, Some(&Value::Texture(t.clone()))),
+                // Straight up.
+                None => texture(
+                    gpu,
+                    1,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    &[128, 128, 255, 255],
+                ),
+            },
         ];
         let mut entries = vec![wgpu::BindGroupEntry {
             binding: 0,
@@ -493,6 +719,7 @@ impl Resources {
             ground,
             water: scene.water.clone(),
             color: scene.color.clone(),
+            bumps: scene.bumps.clone(),
             mesh,
             indices,
             counts,
@@ -529,8 +756,14 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
         res.attachments = Attachments::new(device, width, height);
     }
     res.update(&frame.gpu.queue, scene);
+    res.mark(scene);
     let maps = res.maps.as_ref().expect("just updated");
 
+    let (map, palette, relief) = scene.map.unwrap_or_default();
+    let (lo, hi) = match &scene.ground {
+        Some(ground) if scene.map.is_some() => ground.range(),
+        _ => (0., 1.),
+    };
     let [right, up, forward] = scene.eye.axes();
     let near = 0.02;
     let zoom = 1. / (scene.fov * 0.5).tan();
@@ -555,6 +788,19 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
             flag(scene.normals),
             flag(scene.color.is_some()),
             flag(scene.tonemap),
+        ],
+        [
+            map.center.x,
+            map.center.y,
+            map.zoom,
+            width as f32 / height as f32,
+        ],
+        [lo, hi.max(lo + 1e-6), palette as f32, flag(relief)],
+        [
+            width as f32,
+            height as f32,
+            flag(scene.map.is_some()),
+            flag(scene.ground.is_some()),
         ],
     ];
     frame
@@ -593,13 +839,58 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
         pass.draw(1..4, kind..kind + 1);
     };
     quad(&mut pass, 2);
-    if scene.ground.is_some() {
-        pass.draw_indexed(0..maps.counts[1], 0, 0..1);
-        if scene.water.is_some() {
-            pass.draw_indexed(0..maps.counts[0], 0, 4..5);
+    if scene.map.is_some() {
+        quad(&mut pass, 5);
+    } else {
+        if scene.ground.is_some() {
+            pass.draw_indexed(0..maps.counts[1], 0, 0..1);
+            if scene.water.is_some() {
+                pass.draw_indexed(0..maps.counts[0], 0, 4..5);
+            }
+        }
+        if scene.plane {
+            quad(&mut pass, 3);
         }
     }
-    if scene.plane {
-        quad(&mut pass, 3);
+    if let Some(buffer) = &res.marks.buffer {
+        pass.set_pipeline(&res.marker);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..3, 0..res.marks.count);
+        pass.draw(1..4, 0..res.marks.count);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(a: Point, b: Point) -> bool {
+        (a.x - b.x).hypot(a.y - b.y) < 1e-5
+    }
+
+    #[test]
+    fn the_map_stays_under_the_pointer() {
+        let rect = Rect::from_xywh(100., 50., 600., 400.);
+        let mut map = Map::default();
+        let at = Point::new(250., 130.);
+        let before = map.place(rect, at);
+        map.zoom_at(rect, at, 3.);
+        let after = map.place(rect, at);
+        assert!(near(before, after));
+        map.pan(rect.height(), Vec2::new(10., 6.));
+        let moved = map.place(rect, at + Vec2::new(10., 6.));
+        assert!(near(before, moved));
+    }
+
+    #[test]
+    fn paths_become_short_pieces() {
+        let line = Line {
+            points: vec![[0., 0., 0.], [0.5, 0., 1.], [0.5, 0.5, 0.]],
+            closed: false,
+        };
+        let marks = instances(Some(&line), Some(&vec![[0.1, 0.1, 0.]]));
+        assert_eq!(marks.len(), 48 * 2 + 3 + 1);
+        assert_eq!(marks[0][0][..2], [0., 0.]);
+        assert!(marks[..96].iter().all(|m| m[2] == marks[0][2]));
     }
 }

@@ -1,0 +1,246 @@
+Bulkify|Combines the terrain with one large hill, so that it gains bulk around a centre.
+Falloff|Lowers the terrain towards the border of the map.
+SetBorders|Brings the four borders to the heights you choose, over a soft margin.
+ZeroedEdges|Fades the heights to zero at the edges, so the map can stand alone.
+HeightmapToKernel|Makes a small stamp out of a heightmap.
+HeightmapToMask|Brings a heightmap into the range from 0 to 1, to use it as a mask.
+HeightmapToNormalMap|Computes the direction of the surface as a normal map.
+HeightmapToRGBA|Packs up to four heightmaps into the channels of one texture.
+Compare|Shows two heightmaps in opposite quarters of one picture, divided by two lines you can move.
+Debug|Passes a heightmap on and shows its numbers.
+Preview|Collects height, water, colours, points and paths into one view.
+DepositionFillHoles|Lays soil into hollows, a little with each pass.
+DepressionFilling|Fills every closed hollow up to its lowest rim, so that water can leave everywhere.
+Thermal|Lets loose material slide down wherever a slope is too steep.
+ThermalFlatten|Slides material down like Thermal, with separate shares for lost and gained ground.
+ThermalScree|Gathers scree at the foot of steep slopes, up to a highest level.
+ValleyFill|Fills the valleys with material from the slopes and leaves the tops alone.
+HydraulicParticle|Follows many drops of water downhill. They dig, carry soil and lay it down.
+HydraulicProcedural|Draws gullies along the slopes without simulating water. Fast, and the same at every size.
+HydraulicSaleve|Raises the ground slowly while rivers cut into it, which forms ridges and valleys.
+HydraulicStreamLog|Cuts stream beds where much water comes together.
+Rifts|Cracks the ground along winding lines.
+Strata|Shows layers of rock as ledges on the slopes.
+StrataCells|Breaks the layers of rock into cells, each with an offset of its own.
+StrataPlates|Tilts the layers of rock in plates.
+StrataTerrace|Cuts terraces into the terrain.
+CoastalErosionDiffusion|Softens the coast around the water level.
+CoastalErosionProfile|Gives the coast a beach below the water level and a cliff above it.
+ExportAsset|Writes the terrain as a 3D model with its texture.
+ExportCloud|Writes the points of a cloud to a CSV file.
+ExportCloudToPly|Writes the points of a cloud to a PLY file.
+ExportHeightmap|Writes a heightmap as a picture or as raw numbers.
+ExportNormalMap|Writes the normal map of a heightmap as a picture.
+ExportPath|Writes the points of a path to a CSV file.
+ExportPointsToPly|Writes points given as lists of numbers, with up to three values each, to a PLY file.
+ExportTexture|Writes a texture as a picture.
+ExportTiled|Cuts a heightmap into tiles and writes one picture for each.
+ImportHeightmap|Reads a heightmap from a PNG picture.
+ImportTexture|Reads a texture from a PNG picture.
+PostProcess|Applies only the corrections at the end of the panel: gain, gamma, smoothing and range.
+ProjectTalus|Limits slopes to a steepest angle while it keeps the general shape.
+SpectralEqualizer|Makes details of each size weaker or stronger, like the bands of a sound equalizer.
+FillTalus|Adds ground at the foot of slopes until none is steeper than allowed.
+Clamp|Cuts off everything below the lowest and above the highest value, softly if you like.
+ClampOblique|Cuts the terrain with a tilted plane.
+Remap|Stretches the heights to a new range.
+Rescale|Multiplies the heights by a factor.
+ShiftElevation|Raises or lowers the whole terrain.
+ExpandShrink|Widens or thins what stands out, with a round brush.
+Fold|Folds the heights back and forth, which turns slopes into ridges.
+Equalize|Spreads the heights so that each occurs equally often.
+Gain|Pushes middle heights apart or together.
+GammaCorrection|Bends the heights with a power curve, which widens valleys or tops.
+GammaCorrectionLocal|Bends the heights with a power curve that adapts to the surroundings.
+Plateau|Flattens tops and valley floors compared with their surroundings.
+Recurve|Bends the heights with a curve that you draw.
+RecurveKura|Bends the heights with a curve whose lower and upper part have separate strengths.
+ReverseAboveThreshold|Mirrors everything above a level downwards, which makes craters out of peaks.
+Saturate|Pushes heights towards the ends of a chosen range.
+DirectionalBlur|Blurs along one direction, like wind over sand.
+Laplace|Smooths the surface step by step by evening out neighbours.
+Median3x3|Takes the middle value of each 3 × 3 neighbourhood, which removes single spikes.
+SmoothCpulse|Smooths with a soft round brush.
+SmoothFill|Smooths hollows and keeps the ridges sharp.
+SmoothFillHoles|Smooths only where the ground is hollow.
+SmoothFillSmearPeaks|Smooths only the tops.
+Cloud|A set of points that you place by hand.
+CloudFromCsv|Reads points from a CSV file.
+CloudLattice|Places points on a regular grid, with some disorder if you like.
+CloudMerge|Puts two sets of points together.
+CloudRandom|Scatters points at random.
+CloudRandomDensity|Scatters more points where the density map is bright.
+CloudRandomDistance|Scatters points that keep a smallest distance.
+CloudRandomPowerLaw|Scatters points at very different distances: many near each other, few far apart.
+CloudRandomWeibull|Scatters points whose distances follow a Weibull distribution.
+CloudRemapValues|Brings the values of the points to a new range.
+CloudSDF|Measures the distance from everywhere to the nearest point.
+CloudSetValuesFromBorderDistance|Gives each point its distance from the border as its value.
+CloudSetValuesFromHeightmap|Gives each point the height below it as its value.
+CloudSetValuesFromMinDistance|Gives each point the distance to its nearest neighbour as its value.
+CloudShuffle|Moves the points a little at random.
+CloudToArrayInterp|Lays a surface through the values of the points.
+CloudToPath|Joins the points to a path.
+CloudToVectors|Splits the points into lists of their x, y and value.
+FindCutPath|Finds the easiest way across the map from one side to the other.
+Path|A path through points that you place by hand.
+PathDecimate|Removes the points of a path that matter least for its shape.
+PathDig|Digs a bed along a path.
+PathFind|Finds a way through the terrain that avoids steep slopes.
+PathFractalize|Adds smaller and smaller bends to a path.
+PathFromCsv|Reads a path from a CSV file.
+PathInflate|Moves every part of a path outwards by the same distance.
+PathMeanderize|Lets the bends of a path swing wider, like those of an old river.
+PathResample|Spaces the points of a path evenly.
+PathSDF|Measures the distance from everywhere to the path.
+PathShuffle|Moves the points of a path a little at random.
+PathSmooth|Rounds the bends of a path.
+PathToCloud|Turns the points of a path into a cloud.
+PathToHeightmap|Draws a path as a heightmap.
+FlatbedCarve|Carves a bed with a flat floor along a path, for a river or a road.
+FloodingFromBoundaries|Lets water come in from the borders up to a level.
+FloodingFromPoint|Fills the hollow around a point with water.
+FloodingLakeSystem|Fills every hollow with a lake.
+FloodingUniformLevel|Puts water everywhere below one level.
+FlowSimulation|Lets rain run off until streams and pools form.
+FlowSimulationViscous|Lets a thick fluid such as lava spread over the terrain.
+MergeWaterDepths|Joins two layers of water.
+SnowMeltingMap|Shows where snow melts first, by height and by the side that faces the sun.
+SnowSimulation|Lets snow fall and slide off steep slopes.
+WaterDepthDryOut|Lets shallow water dry out.
+WaterDepthFromMask|Makes water with a natural depth out of a mask.
+WaterElevationFromDepth|Adds the depth of the water to the ground, which gives the height of its surface.
+WaterMask|Marks where there is water, with a soft shore if you like.
+RadialDisplacementToXy|Splits a shift away from a centre into its x and y parts.
+RotateDisplacement|Turns a shift given in x and y by an angle.
+Abs|Takes the distance from a level, which folds the heights at it.
+AbsSmooth|Takes the distance from a level, with a rounded fold.
+Cos|Takes the cosine of the heights.
+GaussianDecay|Turns heights into a bell: high near zero, low far from it.
+Inverse|Turns the terrain upside down.
+Lerp|Blends from one heightmap to another by an amount, or by a map of amounts.
+Smoothstep|Brings a range of heights to 0 to 1 with soft ends.
+ConvolveSVD|Sweeps a stamp over the terrain, sped up by splitting it into rows and columns.
+Gradient|Computes how fast the ground rises along x and y.
+GradientAngle|Computes the direction in which the ground rises.
+GradientNorm|Computes how steep the ground is.
+GradientTalus|Computes the largest step down to a neighbour.
+Blend|Combines two heightmaps with a method such as add, multiply or smooth maximum.
+Blend3|Combines three heightmaps, one after the other.
+BlendPoissonBf|Transplants the details of one heightmap into another without a visible seam.
+Mixer|Goes through up to four heightmaps in order as the map at t rises.
+Transfer|Adds the fine details of one heightmap to another.
+QuiltingBlend|Sews patches of two heightmaps together along seams that hardly show.
+QuiltingExpand|Grows a larger terrain out of patches of a smaller one.
+QuiltingShuffle|Builds a new terrain out of patches of the old one.
+MakePeriodic|Makes opposite borders meet, so the map can be repeated.
+MakePeriodicStitching|Makes opposite borders meet along a winding seam.
+Rotate|Turns the terrain around its centre.
+Translate|Moves the terrain sideways.
+Warp|Moves each place by the shifts at its inputs.
+Zoom|Enlarges the terrain around a centre.
+Brush|Paint heights by hand.
+Ridgelines|Raises ridges along lines that you place.
+GaborWaveFbm|Noise made of short waves with a main direction.
+Gavoronoise|Noise that looks like slopes already worn by water.
+HemisphereFieldFbm|Scatters domes of several sizes.
+Noise|A single layer of noise of the kind you choose.
+NoiseFbm|Layers of noise, each finer and weaker than the last. The usual start for a terrain.
+NoiseIq|Layered noise whose details fade on steep slopes.
+NoiseJordan|Layered noise with sharp ridges that bend the finer layers.
+NoiseParberry|Layered noise with slopes of very different steepness, as in real landscapes.
+NoisePingpong|Layered noise folded back and forth, for terraces and ripples.
+NoiseRidged|Layered noise with sharp ridges.
+NoiseSwiss|Layered noise with sharp ridges and washed-out valleys.
+Phasor|Sharp, regular waves with a direction that varies.
+PolygonField|Scatters flat-sided shapes.
+PolygonFieldFbm|Scatters flat-sided shapes of several sizes.
+Stamping|Presses a stamp on every point of a cloud.
+Vorolines|Distance to randomly placed lines.
+VorolinesFbm|Distance to randomly placed lines, in layers of several sizes.
+Voronoi|Cells around random points.
+VoronoiFbm|Cells around random points, in layers of several sizes.
+Voronoise|Anything between cells and soft noise.
+Vororand|Cells around random points, or around the points of a cloud.
+WaveletNoise|Noise limited to one size of detail.
+Bump|One smooth round hill.
+BumpLorentzian|One round hill with a sharp top and a wide foot.
+Cone|One cone.
+ConeComplex|One cone with valleys and ridges around it.
+ConeSigmoid|One cone with a rounded top and foot.
+Constant|The same height everywhere.
+GaussianPulse|One bell-shaped hill.
+Paraboloid|One bowl or saddle.
+Slope|A plane tilted in one direction.
+Step|A step from low to high ground.
+WaveDune|Rows of dunes, gentle to the wind and steep behind.
+WaveSine|Rows of smooth waves.
+WaveSquare|Rows of flat blocks.
+WaveTriangular|Rows of straight ridges.
+Badlands|Bare, deeply cut hills with layers of rock.
+BasaltField|Columns of basalt of several sizes.
+Crater|One crater with a rim.
+Island|Builds an island with its shore and sea floor out of a land mask.
+IslandLandMask|Draws the outline of an island.
+MountainCone|A mountain with a peak and ridges that run down from it.
+MountainInselberg|A single mountain with steep walls over flat land.
+MountainStump|A worn mountain with a broad top.
+MountainTibesti|A dark massif with long parallel ribs.
+Multisteps|A rise in several steps.
+Plates|Tilted plates of rock.
+Rift|A long rift with steep sides.
+ShatteredPeak|A peak broken into blocks.
+KernelCupola|A dome as a stamp.
+KernelDiskSmooth|A disk with a soft rim as a stamp.
+KernelGabor|A short wave as a stamp.
+KernelPrim|A simple shape as a stamp.
+White|A random value at each place.
+WhiteDensityMap|Random dots, denser where the map is bright.
+WhiteSparse|A few random dots.
+Broadcast|Sends its input under a name to every Receive with that name, also in other graphs.
+Receive|Takes what the Broadcast with the same name sends.
+Thru|Passes its input on. Useful to tidy up links.
+Toggle|Passes on one of its two inputs.
+Curvatures|Measures how the ground bends, in the way you choose.
+LocalMetrics|Measures one property of the heights around each place, such as their average or spread.
+MorphologicalOperators|Widens, thins, opens or closes what stands out.
+Rugosity|Measures how rough the ground is.
+KmeansClustering2|Sorts places into groups by two measures.
+KmeansClustering3|Sorts places into groups by three measures.
+SelectSoilFlow|Marks ground that water washes over, for colouring.
+SelectSoilRocks|Marks bare rock, for colouring.
+SelectSoilWeathered|Marks weathered ground, for colouring.
+ValleyWidth|Measures how wide the valleys are.
+CombineMask|Joins, cuts or subtracts two masks.
+ScanMask|Moves and sharpens the edge of a mask.
+AreaRemove|Removes spots that are smaller than an area.
+DistanceTransform|Measures the distance to the edge of a shape.
+MakeBinary|Turns heights into black and white at a level.
+RelativeDistanceFromSkeleton|Measures where a place lies between the middle line of a shape and its edge.
+Skeleton|Thins shapes to their middle lines.
+SelectAngle|Marks slopes that face one direction.
+SelectBlobLog|Marks spots of one size.
+SelectCavities|Marks hollows, or what stands out.
+SelectGt|Marks everything above a level.
+SelectInterval|Marks everything between two levels.
+SelectInwardOutward|Marks slopes that face towards a centre or away from it.
+SelectMidrange|Marks middle heights.
+SelectMultiband3|Marks low, middle and high ground separately.
+SelectPulse|Marks heights near a level.
+SelectRivers|Marks where rivers would run.
+SelectSlope|Marks slopes of a chosen steepness.
+SelectTransitions|Marks where two terrains meet in a blend.
+SelectValley|Marks the valleys.
+ColorAdjust|Changes brightness, contrast, saturation and tone of a texture.
+ColorizeGradient|Colours the heights with a gradient that you edit.
+ColorizeSolid|A texture of a single colour.
+MixNormalMap|Adds the details of one normal map to another.
+MixTexture|Lays several textures over each other by their opacity.
+SetAlpha|Sets the opacity of a texture.
+TextureAdvectionParticle|Drags the colours down the slopes, as water does with dust.
+TextureQuiltingExpand|Grows a larger texture out of patches of a smaller one.
+TextureQuiltingShuffle|Builds a new texture out of patches of the old one.
+TextureSelectColor|Marks where a texture has a colour close to the chosen one.
+TextureSplitChannels|Splits a texture into red, green, blue and opacity.
+TextureToHeightmap|Turns the brightness of a texture into heights.
+TextureUvChecker|A numbered checkerboard, to see how a texture lies on the ground.

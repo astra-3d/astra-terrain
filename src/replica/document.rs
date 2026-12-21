@@ -1,18 +1,26 @@
 //! The project: the graph, the settings of its nodes, its history and what it computed.
-use super::eval::{Job, Results, Setting, Step};
-use super::field::Value;
+use super::defaults::{self, CANVAS};
+use super::eval::{Job, Results, Step};
+use super::field::{Field, Value};
 use super::library::{self, Kind, specs};
+use super::nodes::Setting;
 use astra::canvas::{Camera, Selection};
 use astra::nodegraph::{Comment, Edit, Fragment, Graph, Group, Link, Node, Port, Socket};
-use astra::reactive::{Scope, Signal, effect, signal};
+use astra::reactive::{Scope, Signal, batch, effect, signal, untrack};
 use astra::style::{GraphStyle, Styles, Theme};
-use astra::{Point, Rect, Vec2};
+use astra::widgets::{Curve, Gradient};
+use astra::{Color, Point, Rect, Vec2};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
-/// The value of a setting, bound to the widget that edits it.
+/// A painted heightmap as its editor has it, row by row from the top.
+pub type Strokes = [[f32; CANVAS]; CANVAS];
+
+/// The value of a setting, bound to the widget that edits it. Editors count y upwards;
+/// [`Setting`] counts it down, like the rows of a heightmap.
 #[derive(Clone, Copy)]
 pub enum Control {
     Number(Signal<f64>),
@@ -20,21 +28,42 @@ pub enum Control {
     Choice(Signal<usize>),
     Range(Signal<(f64, f64)>),
     Text(Signal<String>),
+    File(Signal<PathBuf>),
+    Place(Signal<Point>),
+    Points(Signal<Vec<Point>>),
+    Canvas(Signal<Strokes>),
+    Gradient(Signal<Gradient>),
+    Color(Signal<Color>),
+    Curve(Signal<Curve>),
 }
 impl Control {
-    fn new(kind: Kind, name: &str) -> Self {
-        match kind {
+    fn new(node: &str, kind: Kind, name: &str) -> Self {
+        let control = match kind {
             Kind::Float | Kind::Integer | Kind::Seed | Kind::Frequency => {
-                Control::Number(signal(number(kind, name).0))
+                Control::Number(signal(0.))
             }
             Kind::Flag => Control::Flag(signal(false)),
             Kind::Choice => Control::Choice(signal(0)),
             Kind::Range => Control::Range(signal((0., 1.))),
             Kind::Text => Control::Text(signal(String::new())),
-        }
+            Kind::File => Control::File(signal(PathBuf::new())),
+            Kind::Vector => Control::Place(signal(Point::ZERO)),
+            Kind::Points => Control::Points(signal(Vec::new())),
+            Kind::Canvas => Control::Canvas(signal([[0.; CANVAS]; CANVAS])),
+            Kind::Gradient => {
+                Control::Gradient(signal(astra::widgets::GRADIENT_PRESETS[0].gradient()))
+            }
+            Kind::Color => Control::Color(signal(Color::WHITE)),
+            Kind::Curve => {
+                let line = [Point::new(0., 0.), Point::new(1., 1.)];
+                Control::Curve(signal(Curve::new(line).expect("both ends are there")))
+            }
+        };
+        control.set(defaults::setting(node, kind, name));
+        control
     }
-    pub fn setting(self) -> Option<Setting> {
-        Some(match self {
+    pub fn setting(self) -> Setting {
+        match self {
             Control::Number(s) => Setting::Number(s.get()),
             Control::Flag(s) => Setting::Flag(s.get()),
             Control::Choice(s) => Setting::Choice(s.get()),
@@ -42,8 +71,32 @@ impl Control {
                 let (lo, hi) = s.get();
                 Setting::Range(lo, hi)
             }
-            Control::Text(_) => return None,
-        })
+            Control::Text(s) => Setting::Text(s.get()),
+            Control::File(s) => Setting::Text(s.with(|p| p.display().to_string())),
+            Control::Place(s) => {
+                let p = s.get();
+                Setting::Place([p.x, 1. - p.y])
+            }
+            Control::Points(s) => {
+                Setting::Points(s.with(|all| all.iter().map(|p| [p.x, 1. - p.y, 1.]).collect()))
+            }
+            Control::Canvas(s) => Setting::Canvas(Arc::new(Field {
+                n: CANVAS,
+                data: s.with(|rows| rows.as_flattened().to_vec()),
+            })),
+            Control::Gradient(s) => Setting::Gradient(s.with(|g| {
+                (g.stops().iter())
+                    .map(|&(t, c)| (t, [c.r, c.g, c.b, c.a]))
+                    .collect()
+            })),
+            Control::Color(s) => {
+                let c = s.get();
+                Setting::Color([c.r, c.g, c.b, c.a])
+            }
+            Control::Curve(s) => {
+                Setting::Curve(s.with(|c| (0..=64).map(|i| c.sample(i as f32 / 64.)).collect()))
+            }
+        }
     }
     fn set(self, setting: Setting) {
         match (self, setting) {
@@ -51,45 +104,123 @@ impl Control {
             (Control::Flag(s), Setting::Flag(v)) => s.set_if_changed(v),
             (Control::Choice(s), Setting::Choice(v)) => s.set_if_changed(v),
             (Control::Range(s), Setting::Range(a, b)) => s.set_if_changed((a, b)),
+            (Control::Text(s), Setting::Text(v)) => s.set_if_changed(v),
+            (Control::File(s), Setting::Text(v)) => s.set_if_changed(v.into()),
+            (Control::Place(s), Setting::Place([x, y])) => {
+                s.set_if_changed(Point::new(x, 1. - y));
+            }
+            (Control::Points(s), Setting::Points(v)) => {
+                s.set_if_changed(v.iter().map(|p| Point::new(p[0], 1. - p[1])).collect());
+            }
+            (Control::Canvas(s), Setting::Canvas(v)) => {
+                let mut rows = [[0.; CANVAS]; CANVAS];
+                for (to, from) in rows.as_flattened_mut().iter_mut().zip(&v.data) {
+                    *to = *from;
+                }
+                s.set_if_changed(rows);
+            }
+            (Control::Gradient(s), Setting::Gradient(v)) => {
+                let stops: Vec<_> = (v.iter())
+                    .map(|&(t, [r, g, b, a])| (t, Color::rgba(r, g, b, a)))
+                    .collect();
+                if let Some(gradient) = Gradient::new(stops) {
+                    s.set_if_changed(gradient);
+                }
+            }
+            (Control::Color(s), Setting::Color([r, g, b, a])) => {
+                s.set_if_changed(Color::rgba(r, g, b, a));
+            }
+            (Control::Curve(s), Setting::Curve(v)) => {
+                let last = (v.len().max(2) - 1) as f32;
+                let points: Vec<_> = (v.iter().enumerate())
+                    .map(|(i, &y)| Point::new(i as f32 / last, y))
+                    .collect();
+                if let Some(curve) = Curve::new(points) {
+                    s.set_if_changed(curve);
+                }
+            }
             _ => {}
         }
     }
-}
-
-/// Default, range and decimals of a number. Defaults and ranges of the hydraulic nodes
-/// are those the reference capture shows.
-pub fn number(kind: Kind, name: &str) -> (f64, RangeInclusive<f64>, usize) {
-    match (kind, name) {
-        (Kind::Seed, _) => (0., 0.0..=9999., 0),
-        (Kind::Integer, "Octaves") => (8., 1.0..=12., 0),
-        (Kind::Integer, _) => (4., 1.0..=64., 0),
-        (_, "kw") => (4., 0.5..=32., 3),
-        (Kind::Frequency, _) => (2., 0.5..=32., 3),
-        (_, "Particle Density") => (0.5, 0.0..=4., 3),
-        (_, "Sediment Capacity") => (5., 0.0..=40., 3),
-        (_, "Erosion Rate") => (0.05, 0.0..=0.3, 3),
-        (_, "Deposition Rate") => (0.2, 0.0..=0.3, 3),
-        (_, "Particle Inertia Factor") => (0.2, 0.0..=0.9, 3),
-        (_, "Ridge Spatial Frequency") => (32., 1.0..=128., 3),
-        (_, "Ridge Height") => (0.1, 0.0..=1., 3),
-        (_, "Bedrock Elevation Gap") => (0.05, 0.0..=1., 3),
-        (_, "Bedrock Slope Gap") => (0., 0.0..=1., 3),
-        (_, "Bedrock Slope Limit") => (2., 0.0..=10., 3),
-        (_, "Velocity Drag Rate" | "Evaporation Rate") => (0.001, 0.0..=0.05, 3),
-        (_, "Directional Bias Angle") => (0., -180.0..=180., 0),
-        (_, "angle" | "Angle") => (30., -180.0..=180., 0),
-        (_, "mask_radius") => (0.01, 0.0..=0.2, 3),
-        (_, "Persistence") => (0.5, 0.0..=1., 3),
-        (_, "Lacunarity") => (2., 1.0..=4., 3),
-        (_, "Mix Factor" | "mask_gain" | "Slope" | "gamma") => (1., 0.0..=4., 3),
-        (_, "Gain" | "Gamma" | "input1_weight" | "input2_weight") => (1., 0.01..=4., 3),
-        (_, "Smoothing Radius" | "Prefilter Radius" | "shift") => (0., 0.0..=0.2, 3),
-        (_, "Weight") => (0.7, 0.0..=1., 3),
-        (_, "radius" | "Deposition Radius") => (0.02, 0.0..=0.2, 3),
-        (_, "Erosion Strength") => (0.04, 0.0..=0.3, 3),
-        (_, "Elevation") => (0.35, 0.0..=1., 3),
-        (_, "Duration") => (0.3, 0.0..=1., 3),
-        _ => (0.5, 0.0..=1., 3),
+    /// One line of text. A curve is written as its points, which [`setting`](Self::setting)
+    /// does not keep.
+    fn to_text(self) -> String {
+        let join = |values: &mut dyn Iterator<Item = f32>| {
+            values.map(|v| v.to_string()).collect::<Vec<_>>().join(" ")
+        };
+        match (self, self.setting()) {
+            (Control::Curve(s), _) => s.with(|c| {
+                let points = join(&mut c.points().iter().flat_map(|p| [p.x, p.y]));
+                format!("{} {points}", u8::from(c.is_smooth()))
+            }),
+            (_, Setting::Number(v)) => v.to_string(),
+            (_, Setting::Flag(v)) => v.to_string(),
+            (_, Setting::Choice(v)) => v.to_string(),
+            (_, Setting::Range(a, b)) => format!("{a} {b}"),
+            (_, Setting::Text(v)) => v.replace(['\n', '\r'], " "),
+            (_, Setting::Place(p)) => join(&mut p.into_iter()),
+            (_, Setting::Color(c)) => join(&mut c.into_iter()),
+            (_, Setting::Points(v)) => join(&mut v.iter().flat_map(|p| [p[0], p[1]])),
+            (_, Setting::Gradient(v)) => join(
+                &mut v
+                    .iter()
+                    .flat_map(|(t, c)| [*t].into_iter().chain(c.iter().copied())),
+            ),
+            (_, Setting::Canvas(v)) => join(&mut v.data.iter().copied()),
+            (_, Setting::Curve(_)) => unreachable!("only a curve has one"),
+        }
+    }
+    /// Reads what [`to_text`](Self::to_text) wrote. Anything else leaves it as it is.
+    fn read_text(self, text: &str) {
+        let numbers: Option<Vec<f64>> = text
+            .split_whitespace()
+            .map(|v| v.parse().ok().filter(|v: &f64| v.is_finite()))
+            .collect();
+        let numbers = numbers.unwrap_or_default();
+        let small: Vec<f32> = numbers.iter().map(|&v| v as f32).collect();
+        let setting = match (self, &small[..]) {
+            (Control::Number(_), [_]) => Setting::Number(numbers[0]),
+            (Control::Flag(_), _) => match text.trim().parse() {
+                Ok(v) => Setting::Flag(v),
+                Err(_) => return,
+            },
+            (Control::Choice(_), [_]) => Setting::Choice(numbers[0].max(0.) as usize),
+            (Control::Range(_), [_, _]) => Setting::Range(numbers[0], numbers[1]),
+            (Control::Text(_) | Control::File(_), _) => Setting::Text(text.to_owned()),
+            (Control::Place(_), &[x, y]) => Setting::Place([x, y]),
+            (Control::Color(_), &[r, g, b, a]) => Setting::Color([r, g, b, a]),
+            (Control::Points(_), v) => Setting::Points(
+                v.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|p| [p[0], p[1], 1.])
+                    .collect(),
+            ),
+            (Control::Gradient(_), v) => Setting::Gradient(
+                v.as_chunks::<5>()
+                    .0
+                    .iter()
+                    .map(|c| (c[0], [c[1], c[2], c[3], c[4]]))
+                    .collect(),
+            ),
+            (Control::Canvas(_), v) if v.len() == CANVAS * CANVAS => {
+                Setting::Canvas(Arc::new(Field {
+                    n: CANVAS,
+                    data: small,
+                }))
+            }
+            (Control::Curve(s), [smooth, points @ ..]) => {
+                let points: Vec<_> = (points.as_chunks::<2>().0.iter())
+                    .map(|p| Point::new(p[0], p[1]))
+                    .collect();
+                if let Some(curve) = Curve::new(points) {
+                    s.set_if_changed(curve.smooth(*smooth > 0.));
+                }
+                return;
+            }
+            _ => return,
+        };
+        self.set(setting);
     }
 }
 
@@ -97,45 +228,36 @@ pub fn number(kind: Kind, name: &str) -> (f64, RangeInclusive<f64>, usize) {
 pub struct Settings {
     pub spec: usize,
     pub items: Vec<(Kind, &'static str, Control)>,
-    backup: RefCell<Vec<Option<Setting>>>,
+    backup: RefCell<Vec<String>>,
 }
 impl Settings {
     pub fn new(spec: usize) -> Self {
         let items: Vec<_> = specs()[spec]
             .settings
             .iter()
-            .map(|&(kind, name)| (kind, name, Control::new(kind, name)))
+            .map(|&(kind, name)| (kind, name, Control::new(specs()[spec].name, kind, name)))
             .collect();
         let settings = Self {
             spec,
             items,
             backup: RefCell::default(),
         };
-        // As the reference shows a new hydraulic node.
-        if specs()[spec].name == "HydraulicParticle" {
-            for name in ["Enable Ridge Forcing", "Enable Bedrock Resistance"] {
-                if let Some(Control::Flag(on)) = settings.get(name) {
-                    on.set(true);
-                }
-            }
-        }
         settings.back_up();
         settings
     }
     pub fn get(&self, name: &str) -> Option<Control> {
         self.items.iter().find(|i| i.1 == name).map(|i| i.2)
     }
-    fn values(&self) -> Vec<Option<Setting>> {
+    /// The values as text, which keeps everything an editor shows.
+    fn values(&self) -> Vec<String> {
         self.items
             .iter()
-            .map(|(_, _, c)| astra::reactive::untrack(|| c.setting()))
+            .map(|(_, _, c)| untrack(|| c.to_text()))
             .collect()
     }
-    fn restore(&self, values: &[Option<Setting>]) {
+    fn restore(&self, values: &[String]) {
         for ((_, _, control), value) in self.items.iter().zip(values) {
-            if let Some(value) = value {
-                control.set(*value);
-            }
+            control.read_text(value);
         }
     }
     pub fn back_up(&self) {
@@ -154,38 +276,16 @@ impl Settings {
     }
     /// One `name = value` line per setting.
     pub fn to_text(&self) -> String {
-        let mut out = String::new();
-        for ((_, name, _), value) in self.items.iter().zip(self.values()) {
-            let value = match value {
-                Some(Setting::Number(v)) => v.to_string(),
-                Some(Setting::Flag(v)) => v.to_string(),
-                Some(Setting::Choice(v)) => v.to_string(),
-                Some(Setting::Range(a, b)) => format!("{a} {b}"),
-                None => continue,
-            };
-            out += &format!("{name} = {value}\n");
-        }
-        out
+        (self.items.iter().zip(self.values()))
+            .map(|((_, name, _), value)| format!("{name} = {value}\n"))
+            .collect()
     }
     /// Reads what [`to_text`](Self::to_text) wrote, skipping what it does not know.
     pub fn read_text(&self, text: &str) {
         for (name, value) in text.lines().filter_map(|l| l.split_once(" = ")) {
-            let Some(control) = self.get(name) else {
-                continue;
-            };
-            let mut numbers = value.split(' ').map(|v| v.parse::<f64>().ok());
-            let first = numbers.next().flatten().filter(|v| v.is_finite());
-            match control {
-                Control::Number(_) => first.map(Setting::Number),
-                Control::Flag(_) => value.parse().ok().map(Setting::Flag),
-                Control::Choice(_) => value.parse().ok().map(Setting::Choice),
-                Control::Range(_) => first
-                    .zip(numbers.next().flatten())
-                    .map(|(a, b)| Setting::Range(a, b)),
-                Control::Text(_) => None,
+            if let Some(control) = self.get(name) {
+                control.read_text(value);
             }
-            .into_iter()
-            .for_each(|setting| control.set(setting));
         }
     }
 }
@@ -211,15 +311,48 @@ struct Revision {
     graph: Rc<Graph>,
     selected: Selection,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct History {
     past: VecDeque<Revision>,
     future: Vec<Revision>,
 }
 
+/// A graph of the project. The parts of the open one are kept in [`Document`] instead.
+/// Nodes have different numbers in all graphs of a project.
+#[derive(Clone)]
+struct Sheet {
+    name: String,
+    graph: Rc<Graph>,
+    selection: Selection,
+    camera: Option<Camera>,
+    history: History,
+}
+impl Sheet {
+    fn new(name: impl Into<String>, graph: Graph, selection: Selection) -> Self {
+        Self {
+            name: name.into(),
+            graph: Rc::new(graph),
+            selection,
+            camera: None,
+            history: History::default(),
+        }
+    }
+}
+fn empty() -> Graph {
+    Graph::new(vec![], vec![]).expect("an empty graph is valid")
+}
+/// The name of a project that was never saved.
+const UNTITLED: &str = "Untitled";
+
 #[derive(Clone, Copy)]
 pub struct Document {
     scope: Scope,
+    /// Its file name without the ending, and the file.
+    pub project: Signal<String>,
+    pub file: Signal<Option<PathBuf>>,
+    sheets: Signal<Vec<Sheet>>,
+    /// Which graph is open.
+    pub sheet: Signal<usize>,
     pub graph: Signal<Rc<Graph>>,
     pub selection: Signal<Selection>,
     pub camera: Signal<Option<Camera>>,
@@ -242,6 +375,8 @@ pub struct Document {
     pub results: Signal<Results>,
     /// Counts requests to compute everything again.
     pub round: Signal<u64>,
+    /// Counts requests to write the files of all export nodes.
+    pub export: Signal<u64>,
     /// Shown in the status bar.
     pub status: Signal<String>,
     pub progress: Signal<f32>,
@@ -293,7 +428,7 @@ pub const EROSION: Example = (
 );
 pub const TEXTURED: Example = (
     &[
-        ("MountainInselberg", 0., 0.),
+        ("MountainCone", 0., 0.),
         ("NoiseRidged", 0., 280.),
         ("Blend", 220., 90.),
         ("HydraulicParticle", 440., 60.),
@@ -314,7 +449,7 @@ pub const TEXTURED: Example = (
         (6, "water_depth", 7, "water_depth"),
     ],
     &[
-        (2, "Method", 6.),
+        (2, "Method", 11.),
         (1, "Spatial Frequency", 3.),
         (6, "Elevation", 0.12),
     ],
@@ -341,14 +476,87 @@ pub const DUNES: Example = (
     2,
 );
 
+/// A river finds its way down and digs its bed.
+pub const RIVER: Example = (
+    &[
+        ("NoiseFbm", 0., 0.),
+        ("FindCutPath", 220., 160.),
+        ("PathMeanderize", 440., 160.),
+        ("FlatbedCarve", 660., 0.),
+        ("HydraulicStreamLog", 880., 0.),
+        ("Preview", 1100., -40.),
+    ],
+    &[
+        (0, "output", 1, "input"),
+        (1, "path", 2, "input"),
+        (0, "output", 3, "input"),
+        (2, "output", 3, "path"),
+        (3, "output", 4, "input"),
+        (4, "output", 5, "elevation"),
+        (2, "output", 5, "path"),
+    ],
+    &[(0, "Spatial Frequency", 2.), (0, "Seed", 3.)],
+    5,
+);
+/// Rocks on the points of a cloud.
+pub const ROCKS: Example = (
+    &[
+        ("KernelPrim", 0., 0.),
+        ("CloudRandomDistance", 0., 220.),
+        ("Stamping", 220., 60.),
+        ("NoiseFbm", 220., 320.),
+        ("Blend", 440., 120.),
+        ("Preview", 660., 80.),
+    ],
+    &[
+        (0, "kernel", 2, "kernel"),
+        (1, "cloud", 2, "cloud"),
+        (2, "output", 4, "input 1"),
+        (3, "output", 4, "input 2"),
+        (4, "output", 5, "elevation"),
+        (1, "cloud", 5, "cloud"),
+    ],
+    &[(4, "input1_weight", 0.25)],
+    5,
+);
+/// An island with its beaches, water and colours.
+pub const ISLAND: Example = (
+    &[
+        ("IslandLandMask", 0., 0.),
+        ("Island", 220., 0.),
+        ("ColorizeGradient", 440., -120.),
+        ("Preview", 660., 0.),
+    ],
+    &[
+        (0, "out", 1, "land_mask"),
+        (1, "out", 2, "level"),
+        (1, "out", 3, "elevation"),
+        (1, "water_depth", 3, "water_depth"),
+        (2, "texture", 3, "texture"),
+    ],
+    &[],
+    3,
+);
+/// All examples, with the names the menus show.
+pub const EXAMPLES: [(&str, &Example); 6] = [
+    ("Hydraulic erosion", &EROSION),
+    ("Textured mountain with a lake", &TEXTURED),
+    ("Dunes", &DUNES),
+    ("River through the hills", &RIVER),
+    ("Scattered rocks", &ROCKS),
+    ("Island", &ISLAND),
+];
+
 impl Document {
     pub fn new() -> Self {
         let scope = Scope::new();
         let document = scope.run(|| Self {
             scope,
-            graph: signal(Rc::new(
-                Graph::new(vec![], vec![]).expect("an empty graph is valid"),
-            )),
+            project: signal(UNTITLED.into()),
+            file: signal(None),
+            sheets: signal(vec![Sheet::new("graph", empty(), Selection::new())]),
+            sheet: signal(0),
+            graph: signal(Rc::new(empty())),
             selection: signal(Selection::new()),
             camera: signal(None),
             history: signal(History::default()),
@@ -364,6 +572,7 @@ impl Document {
             visible: std::array::from_fn(|_| signal(true)),
             results: signal(Results::new()),
             round: signal(0),
+            export: signal(0),
             status: signal(String::new()),
             progress: signal(0.),
         });
@@ -392,8 +601,16 @@ impl Document {
                 }
             });
             effect(move || {
-                if let Some(id) = document.shown.get() {
-                    document.choose_layers(id);
+                if document.shown.get().is_some() {
+                    document.choose_layers();
+                }
+            });
+            effect(move || {
+                if document.steps(document.tags()).is_none() {
+                    document.status.set(
+                        "The tags form a loop, so Receive nodes get nothing until it is gone"
+                            .into(),
+                    );
                 }
             })
         });
@@ -439,7 +656,7 @@ impl Document {
             })
             .collect();
         let graph = Graph::new(nodes, links).expect("examples are valid");
-        self.open(graph, Selection::from([*selected]));
+        self.open(vec![Sheet::new("graph", graph, [*selected].into())]);
         for &(node, name, value) in *values {
             let settings = self.settings(node as u64).expect("just added");
             let name = settings
@@ -454,21 +671,103 @@ impl Document {
             }
         }
     }
-    fn open(self, graph: Graph, selected: Selection) {
-        self.settings.update(HashMap::clear);
-        self.add_settings(graph.nodes());
-        self.history.set(History::default());
+    /// Replaces the project with graphs, of which there is at least one.
+    fn open(self, sheets: Vec<Sheet>) {
+        batch(|| {
+            self.settings.update(HashMap::clear);
+            for sheet in &sheets {
+                self.add_settings(sheet.graph.nodes());
+            }
+            self.project.set(UNTITLED.into());
+            self.file.set(None);
+            self.sheet.set(0);
+            self.show(&sheets[0]);
+            self.sheets.set(sheets);
+        });
+    }
+    /// Puts a graph on the canvas.
+    fn show(self, sheet: &Sheet) {
         for s in [self.pinned, self.held, self.shown, self.edited] {
             s.set(None);
         }
-        self.camera.set(None);
-        self.graph.set(Rc::new(graph));
-        self.selection.set(selected);
+        self.history.set(sheet.history.clone());
+        self.camera.set(sheet.camera);
+        self.graph.set(sheet.graph.clone());
+        self.selection.set(sheet.selection.clone());
     }
     pub fn clear(self) {
-        if let Ok(graph) = Graph::new(vec![], vec![]) {
-            self.open(graph, Selection::new());
+        self.open(vec![Sheet::new("graph", empty(), Selection::new())]);
+    }
+
+    /// Names of the graphs.
+    pub fn sheet_names(self) -> Vec<String> {
+        self.sheets
+            .with(|all| all.iter().map(|s| s.name.clone()).collect())
+    }
+    fn count(self) -> usize {
+        untrack(|| self.sheets.with(Vec::len))
+    }
+    /// Takes the open graph off the canvas.
+    fn store(self) {
+        let camera = self.view.get_untracked().map(|(_, camera)| camera);
+        self.sheets.update(|all| {
+            let sheet = &mut all[self.sheet.get_untracked()];
+            sheet.graph = self.graph.get_untracked();
+            sheet.selection = self.selection.get_untracked();
+            sheet.camera = self.camera.get_untracked().and(camera);
+            sheet.history = self.history.get_untracked();
+        });
+    }
+    pub fn open_sheet(self, index: usize) {
+        if index != self.sheet.get_untracked() && index < self.count() {
+            batch(|| {
+                self.store();
+                self.sheet.set(index);
+                self.show(&self.sheets.get_untracked()[index]);
+            });
         }
+    }
+    pub fn add_sheet(self) {
+        let names = untrack(|| self.sheet_names());
+        let name = (2..)
+            .map(|i| format!("graph {i}"))
+            .find(|name| !names.contains(name))
+            .expect("there are more numbers than graphs");
+        let sheet = Sheet::new(name, empty(), Selection::new());
+        self.sheets.update(|all| all.push(sheet));
+        self.open_sheet(names.len());
+    }
+    pub fn rename_sheet(self, name: &str) {
+        let name = name.trim().replace(['\n', '\r'], " ");
+        if !name.is_empty() {
+            let open = self.sheet.get_untracked();
+            self.sheets.update(|all| all[open].name = name);
+        }
+    }
+    /// Removes the open graph, unless it is the only one.
+    pub fn remove_sheet(self) {
+        let open = self.sheet.get_untracked();
+        if self.count() > 1 {
+            let next = open.saturating_sub(1);
+            batch(|| {
+                self.sheets.update(|all| {
+                    all.remove(open);
+                });
+                self.sheet.set(next);
+                self.show(&self.sheets.get_untracked()[next]);
+            });
+        }
+    }
+    /// Every graph as it is now.
+    fn graphs(self) -> Vec<Rc<Graph>> {
+        let open = self.sheet.get();
+        let mut graphs: Vec<_> = self
+            .sheets
+            .with(|all| all.iter().map(|s| s.graph.clone()).collect());
+        if let Some(graph) = graphs.get_mut(open) {
+            *graph = self.graph.get();
+        }
+        graphs
     }
 
     pub fn settings(self, id: u64) -> Option<Rc<Settings>> {
@@ -485,39 +784,77 @@ impl Document {
         });
     }
 
+    /// Which Broadcast node each Receive node listens to: the first with its tag.
+    fn tags(self) -> HashMap<u64, u64> {
+        let tag = |id| match self.settings(id)?.get("tag")? {
+            Control::Text(tag) => Some(tag.get()),
+            _ => None,
+        };
+        let graphs = self.graphs();
+        let named = |title: &'static str| {
+            let nodes = graphs.iter().flat_map(|g| g.nodes());
+            nodes.filter(move |n| n.title == title).map(|n| n.id)
+        };
+        let mut senders = HashMap::new();
+        for id in named("Broadcast") {
+            if let Some(tag) = tag(id) {
+                senders.entry(tag).or_insert(id);
+            }
+        }
+        named("Receive")
+            .filter_map(|id| Some((id, *senders.get(&tag(id)?)?)))
+            .collect()
+    }
+    /// The nodes of the open graph and those of others they listen to, in an order that
+    /// can be computed, or `None` if there is a loop.
+    fn steps(self, tags: HashMap<u64, u64>) -> Option<Vec<Step>> {
+        let graphs = self.graphs();
+        let open = self.graph.get();
+        let mut inputs: HashMap<Socket, (u64, usize)> = HashMap::new();
+        for link in graphs.iter().flat_map(|g| g.links()) {
+            inputs.insert(link.to, (link.from.node, link.from.port));
+        }
+        for (receiver, sender) in tags {
+            inputs.insert(
+                Socket {
+                    node: receiver,
+                    port: 0,
+                },
+                (sender, 0),
+            );
+        }
+        let start: Vec<u64> = open.nodes().iter().map(|n| n.id).collect();
+        let edges = inputs.iter().map(|(to, from)| (to.node, from.0));
+        let steps = order(&start, edges)?.into_iter().filter_map(|id| {
+            let settings = self.settings(id)?;
+            let spec = &specs()[settings.spec];
+            let ports = spec.inputs.len().max(usize::from(spec.name == "Receive"));
+            Some(Step {
+                id,
+                spec: settings.spec,
+                settings: settings
+                    .items
+                    .iter()
+                    .map(|(_, name, c)| (*name, c.setting()))
+                    .collect(),
+                inputs: (0..ports)
+                    .map(|port| inputs.get(&Socket { node: id, port }).copied())
+                    .collect(),
+            })
+        });
+        Some(steps.collect())
+    }
     /// Everything the computation depends on.
     pub fn job(self) -> Job {
-        let graph = self.graph.get();
-        let steps = order(&graph)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|id| {
-                let node = graph.node(id)?;
-                let settings = self.settings(id)?;
-                Some(Step {
-                    id,
-                    spec: settings.spec,
-                    settings: settings
-                        .items
-                        .iter()
-                        .filter_map(|(_, name, c)| Some((*name, c.setting()?)))
-                        .collect(),
-                    inputs: (0..node.inputs.len())
-                        .map(|port| {
-                            graph
-                                .links()
-                                .iter()
-                                .find(|l| l.to == Socket { node: id, port })
-                                .map(|l| (l.from.node, l.from.port))
-                        })
-                        .collect(),
-                })
-            })
-            .collect();
+        let steps = self
+            .steps(self.tags())
+            .or_else(|| self.steps(HashMap::new()));
         Job {
-            steps,
+            steps: steps.unwrap_or_default(),
             resolution: RESOLUTIONS[self.resolution.get()].1,
             round: self.round.get(),
+            export: self.export.get(),
+            project: self.project.get(),
         }
     }
 
@@ -540,19 +877,22 @@ impl Document {
         ports.extend(fits(true, &node.inputs));
         ports
     }
-    fn choose_layers(self, _: u64) {
+    fn choose_layers(self) {
         for (layer, choice) in self.layers.iter().enumerate() {
-            let ports = astra::reactive::untrack(|| self.ports(layer));
+            let ports = untrack(|| self.ports(layer));
             let find = |name: &str| ports.iter().position(|p| p.2 == name);
+            let like = |part: &str| ports.iter().position(|p| p.2.contains(part));
+            let first = (!ports.is_empty()).then_some(0);
             let found = match LAYERS[layer].0 {
-                "color" => find("texture").or_else(|| find("mask")),
+                "color" => find("texture")
+                    .or_else(|| like("texture"))
+                    .or_else(|| find("mask")),
                 "elevation" => find("elevation").or_else(|| find("output")).or_else(|| {
                     // A node that only makes a texture still shows what it lies on.
-                    find("level").or((!ports.is_empty()).then_some(0))
+                    find("level").or(first)
                 }),
-                "normal_map" => find("normal map"),
-                "path" => find("path"),
-                "points" => find("cloud"),
+                "normal_map" => like("normal"),
+                "path" | "points" => first,
                 _ => find("water_depth"),
             };
             choice.set_if_changed(found.unwrap_or(NOTHING));
@@ -769,7 +1109,9 @@ impl Document {
         {
             return;
         }
-        if order(&graph).is_none() {
+        let links = graph.links().iter().map(|l| (l.to.node, l.from.node));
+        let start: Vec<u64> = graph.nodes().iter().map(|n| n.id).collect();
+        if order(&start, links).is_none() {
             self.status.set("A connection cannot form a loop".into());
             return;
         }
@@ -788,46 +1130,104 @@ impl Document {
         self.selection.set(everything(&self.graph.get_untracked()));
     }
 
-    /// The graph and its settings as text.
-    pub fn to_text(self) -> Option<String> {
-        let graph = self.graph.get_untracked();
-        let mut out = graph.fragment(&everything(&graph)).clipboard_text()?;
-        for node in graph.nodes() {
-            if let Some(settings) = self.settings(node.id) {
-                out += &format!("\n[{}]\n{}", node.id, settings.to_text());
+    /// All graphs and their settings as text.
+    pub fn to_text(self) -> String {
+        let mut out = String::new();
+        let graphs = untrack(|| self.graphs());
+        let names = untrack(|| self.sheet_names());
+        for (graph, name) in graphs.iter().zip(names) {
+            // An empty graph has no text of its own.
+            let nodes = graph.fragment(&everything(graph)).clipboard_text();
+            let nodes = nodes.map_or(String::new(), |text| text + "\n");
+            out += &format!("[[{name}]]\n{nodes}");
+            for node in graph.nodes() {
+                if let Some(settings) = self.settings(node.id) {
+                    out += &format!("[{}]\n{}", node.id, settings.to_text());
+                }
             }
         }
-        Some(out)
+        out
     }
     /// Opens what [`to_text`](Self::to_text) wrote.
     pub fn read_text(self, text: &str) -> Result<(), &'static str> {
         const FOREIGN: &str = "This is not an Astra terrain project.";
-        let mut parts = text.split("\n[");
-        let fragment = parts
-            .next()
-            .and_then(Fragment::from_clipboard)
-            .ok_or(FOREIGN)?;
-        let nodes: Option<Vec<Node>> = fragment
-            .nodes
-            .iter()
-            .map(|n| Some(make_node(n.id, library::find(&n.title)?, n.rect.min)))
-            .collect();
-        let nodes = nodes.ok_or("The project uses a node this version does not have.")?;
-        let graph = Graph::annotated(nodes, fragment.links, fragment.groups, fragment.comments)
-            .ok()
-            .filter(|g| order(g).is_some())
-            .ok_or(FOREIGN)?;
-        let first = graph.nodes().last().map(|n| n.id);
-        self.open(graph, first.into_iter().collect());
-        for part in parts {
-            if let Some((id, lines)) = part.split_once("]\n")
-                && let Some(settings) = id.parse().ok().and_then(|id| self.settings(id))
-            {
-                settings.read_text(lines);
+        let mut sheets = Vec::new();
+        let mut known = HashSet::new();
+        let mut lines = text.lines().peekable();
+        while let Some(line) = lines.next() {
+            let name = line
+                .strip_prefix("[[")
+                .and_then(|l| l.strip_suffix("]]"))
+                .ok_or(FOREIGN)?;
+            let mut nodes = Vec::new();
+            while let Some(line) = lines.next_if(|l| !l.starts_with('[')) {
+                nodes.push(line);
+            }
+            let nodes = nodes.join("\n");
+            let graph = if nodes.is_empty() {
+                empty()
+            } else {
+                let fragment = Fragment::from_clipboard(&nodes).ok_or(FOREIGN)?;
+                read_graph(fragment)?.ok_or(FOREIGN)?
+            };
+            // Numbers must tell nodes of different graphs apart.
+            if !graph.nodes().iter().all(|n| known.insert(n.id)) {
+                return Err(FOREIGN);
+            }
+            let last = graph.nodes().last().map(|n| n.id);
+            sheets.push(Sheet::new(name, graph, last.into_iter().collect()));
+            while lines.next_if(|l| !l.starts_with("[[")).is_some() {}
+        }
+        if sheets.is_empty() {
+            return Err(FOREIGN);
+        }
+        self.open(sheets);
+        let mut node: Option<Rc<Settings>> = None;
+        for line in text.lines() {
+            let header = line.strip_prefix('[').and_then(|l| l.strip_suffix(']'));
+            if let Some(id) = header {
+                node = id.parse().ok().and_then(|id| self.settings(id));
+            } else if let Some(node) = &node {
+                node.read_text(line);
             }
         }
         Ok(())
     }
+
+    /// Writes the project, which takes the name of the file.
+    pub fn save(self, path: &std::path::Path) -> Result<(), String> {
+        std::fs::write(path, self.to_text()).map_err(|e| e.to_string())?;
+        self.named(path);
+        self.status.set(format!("Saved {}", path.display()));
+        Ok(())
+    }
+    pub fn open_file(self, path: &std::path::Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        self.read_text(&text)?;
+        self.named(path);
+        Ok(())
+    }
+    fn named(self, path: &std::path::Path) {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        self.project.set(stem.unwrap_or_else(|| UNTITLED.into()));
+        self.file.set(Some(path.to_owned()));
+    }
+}
+
+/// A graph from a file, with nodes as this version makes them. `Ok(None)` if its links are
+/// wrong.
+fn read_graph(fragment: Fragment) -> Result<Option<Graph>, &'static str> {
+    let nodes: Option<Vec<Node>> = fragment
+        .nodes
+        .iter()
+        .map(|n| Some(make_node(n.id, library::find(&n.title)?, n.rect.min)))
+        .collect();
+    let nodes = nodes.ok_or("The project uses a node this version does not have.")?;
+    let graph = Graph::annotated(nodes, fragment.links, fragment.groups, fragment.comments);
+    Ok(graph.ok().filter(|g| {
+        let start: Vec<u64> = g.nodes().iter().map(|n| n.id).collect();
+        order(&start, g.links().iter().map(|l| (l.to.node, l.from.node))).is_some()
+    }))
 }
 
 fn everything(graph: &Graph) -> Selection {
@@ -839,8 +1239,9 @@ fn everything(graph: &Graph) -> Selection {
         .collect()
 }
 
-/// Nodes after everything they depend on, or `None` if there is a loop.
-fn order(graph: &Graph) -> Option<Vec<u64>> {
+/// The nodes in `start` and all they depend on, each after its sources, or `None` if there
+/// is a loop. `edges` are pairs of a node and one it depends on.
+fn order(start: &[u64], edges: impl Iterator<Item = (u64, u64)>) -> Option<Vec<u64>> {
     fn visit(
         id: u64,
         sources: &HashMap<u64, Vec<u64>>,
@@ -864,17 +1265,15 @@ fn order(graph: &Graph) -> Option<Vec<u64>> {
         true
     }
     let mut sources: HashMap<u64, Vec<u64>> = HashMap::new();
-    for link in graph.links() {
-        sources
-            .entry(link.to.node)
-            .or_default()
-            .push(link.from.node);
+    for (node, source) in edges {
+        sources.entry(node).or_default().push(source);
     }
+    // The same order every time, whatever order the edges came in.
+    sources.values_mut().for_each(|all| all.sort_unstable());
     let (mut open, mut done, mut seen) = (HashSet::new(), Vec::new(), HashSet::new());
-    graph
-        .nodes()
+    start
         .iter()
-        .all(|n| visit(n.id, &sources, &mut open, &mut done, &mut seen))
+        .all(|&id| visit(id, &sources, &mut open, &mut done, &mut seen))
         .then_some(done)
 }
 
@@ -896,18 +1295,103 @@ mod tests {
             _ => panic!("no level"),
         };
         level(document).set(0.42);
-        let text = document.to_text().unwrap();
+        document.add_sheet();
+        document.rename_sheet("small [one]");
+        document.add(library::find("Brush").unwrap(), Point::ZERO);
+        document.add(library::find("SpectralEqualizer").unwrap(), Point::ZERO);
+        let text = document.to_text();
+        document.open_sheet(0);
         let opened = Document::new();
         opened.read_text(&text).unwrap();
         assert_eq!(level(opened).get(), 0.42);
         assert_eq!(contents(opened), contents(document));
         assert_eq!(opened.job(), document.job());
+        assert_eq!(opened.sheet_names(), ["graph", "small [one]"]);
+        opened.open_sheet(1);
+        document.open_sheet(1);
+        assert_eq!(opened.job().steps.len(), 2);
+        assert_eq!(opened.job(), document.job());
         assert!(opened.read_text("hello").is_err());
+    }
+
+    /// Every kind of setting comes back from its text as it was.
+    #[test]
+    fn all_settings_survive_as_text() {
+        for spec in 0..specs().len() {
+            let (from, to) = (Settings::new(spec), Settings::new(spec));
+            for (kind, name, control) in &from.items {
+                control.set(match defaults::setting(specs()[spec].name, *kind, name) {
+                    Setting::Number(v) => Setting::Number(v + 0.25),
+                    Setting::Flag(v) => Setting::Flag(!v),
+                    Setting::Choice(v) => Setting::Choice(v + 1),
+                    Setting::Range(a, b) => Setting::Range(a + 0.1, b - 0.1),
+                    Setting::Text(_) => Setting::Text("a = [b]".into()),
+                    Setting::Place(_) => Setting::Place([0.125, 0.75]),
+                    Setting::Points(_) => Setting::Points(vec![[0.25, 0.5, 1.]]),
+                    Setting::Color(_) => Setting::Color([0.1, 0.2, 0.3, 0.4]),
+                    Setting::Gradient(_) => Setting::Gradient(vec![(0., [0.1; 4]), (1., [0.9; 4])]),
+                    Setting::Curve(_) => Setting::Curve(vec![0.5, 0.1, 0.9]),
+                    Setting::Canvas(_) => {
+                        Setting::Canvas(Field::generate(CANVAS, |x, y| x * y).into())
+                    }
+                });
+            }
+            to.read_text(&from.to_text());
+            assert_eq!(to.to_text(), from.to_text(), "{}", specs()[spec].name);
+            for ((_, name, a), (_, _, b)) in from.items.iter().zip(&to.items) {
+                assert_eq!(a.setting(), b.setting(), "{name}");
+            }
+            to.reset();
+            assert_eq!(to.to_text(), Settings::new(spec).to_text());
+        }
+    }
+
+    /// A Receive node gets what a Broadcast node with its tag has, also from another graph,
+    /// and tags that form a loop connect nothing.
+    #[test]
+    fn tags_connect_graphs() {
+        let document = Document::new();
+        let tag = |id: u64, value: &str| match document.settings(id).unwrap().get("tag") {
+            Some(Control::Text(s)) => s.set(value.into()),
+            _ => panic!("no tag"),
+        };
+        let find = |name| library::find(name).unwrap();
+        document.clear();
+        document.add(find("NoiseFbm"), Point::ZERO);
+        document.add(find("Broadcast"), Point::new(300., 0.));
+        document.apply(Edit::Connect(Link {
+            from: Socket { node: 0, port: 0 },
+            to: Socket { node: 1, port: 0 },
+        }));
+        tag(1, "hills");
+        document.add_sheet();
+        document.add(find("Receive"), Point::ZERO);
+        assert_eq!(document.job().steps.len(), 1, "another tag");
+        tag(2, "hills");
+        let job = document.job();
+        let ids: Vec<u64> = job.steps.iter().map(|s| s.id).collect();
+        assert_eq!(ids, [0, 1, 2]);
+        assert_eq!(job.steps[2].inputs, [Some((1, 0))]);
+        document.add(find("Broadcast"), Point::new(300., 0.));
+        document.apply(Edit::Connect(Link {
+            from: Socket { node: 2, port: 0 },
+            to: Socket { node: 3, port: 0 },
+        }));
+        tag(3, "loop");
+        tag(2, "loop");
+        let job = document.job();
+        assert_eq!(job.steps.len(), 2);
+        assert_eq!(job.steps[0].inputs, [None]);
+        document.open_sheet(0);
+        document.open_sheet(1);
+        document.remove_sheet();
+        assert_eq!(document.sheet_names(), ["graph"]);
+        assert_eq!(document.graph.get().nodes().len(), 2);
     }
 
     #[test]
     fn every_example_opens_and_computes() {
-        for example in [&EROSION, &TEXTURED, &DUNES] {
+        for (_, example) in EXAMPLES {
             let document = Document::new();
             document.load(example);
             let job = document.job();

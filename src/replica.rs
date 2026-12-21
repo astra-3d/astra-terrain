@@ -2,31 +2,38 @@
 //! reference look and laid out from measurements of a public screenshot (see
 //! `docs/hesiod-gui-reference.md`). The interface is the point: the terrain nodes compute
 //! with Astra's own simple algorithms, not with Hesiod's.
+mod defaults;
 mod document;
 mod eval;
 mod field;
 mod library;
+mod nodes;
+mod noise;
 mod overlay;
 mod parts;
 mod properties;
 mod viewer;
+mod welcome;
 
 use astra::canvas::Camera;
 use astra::layout::{Axis, SizeHint};
 use astra::nodegraph::{Edit, GraphEditor};
-use astra::reactive::{Signal, memo, signal};
+use astra::reactive::{Signal, memo, signal, untrack};
 use astra::render::{Border, DisplayList};
-use astra::ui::{ArrangeCx, Element, Event, EventCx, PaintCx, Propagation, Role, Widget};
+use astra::ui::{ArrangeCx, Element, Event, EventCx, KeyEvent, PaintCx, Propagation, Role, Widget};
 use astra::widgets::{
-    Button, Dialog, Dropdown, Icon, Label, Menu, MenuEntry, Painter, SearchPalette, TextCache,
-    TextField, TreeView,
+    Button, Dialog, Dropdown, Dynamic, Icon, Label, Menu, MenuEntry, Painter, SearchPalette,
+    TextCache, TextField, TreeView,
 };
-use astra::{Color, CornerRadii, FileDialogMode, FileDialogRequest, FontWeight, Point, Rect, Size};
-use document::{DUNES, Document, EROSION, RESOLUTIONS, TEXTURED};
+use astra::{
+    Color, CornerRadii, FileDialogMode, FileDialogRequest, FontWeight, Key, Point, Rect, Size,
+};
+use document::{Document, EXAMPLES, RESOLUTIONS};
 use eval::{Job, Worker};
 use parts::{Grip, Pins, Press, centred, colour};
 use std::collections::BTreeSet;
-use viewer::Options;
+use std::path::Path;
+use viewer::{Options, PALETTES};
 
 /// Panels, as the user sized and hid them.
 #[derive(Clone, Copy)]
@@ -92,6 +99,8 @@ struct Window {
     waiting: Option<(u64, std::time::Instant)>,
     /// Wait for results instead of showing the interface without them, for screenshots.
     patient: bool,
+    /// Open the welcome window at the next chance.
+    greet: bool,
 }
 impl Widget for Window {
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
@@ -103,7 +112,7 @@ impl Widget for Window {
         let p = self.panels;
         let spots = [
             Rect::from_xywh(window.x(), window.y(), window.width(), 26.),
-            Rect::from_xywh(window.x() + 2., TOP - 1., 24., 113.),
+            Rect::new(window.x() + 2., TOP - 1., window.x() + 26., a.graph.max.y),
             when(p.library_open, a.library),
             when(p.viewer_open, a.viewer),
             a.graph,
@@ -166,9 +175,15 @@ impl Widget for Window {
         }
     }
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        if let Event::Key(k) = event {
+            return self.shortcut(cx, k);
+        }
         let Event::AnimationFrame { .. } = event else {
             return Propagation::Continue;
         };
+        if std::mem::take(&mut self.greet) {
+            welcome::open(cx, self.document);
+        }
         let Some((serial, since)) = self.waiting else {
             return Propagation::Continue;
         };
@@ -182,14 +197,19 @@ impl Widget for Window {
             };
             let Some(update) = update else { break };
             document.results.set(update.results);
+            let notes: Vec<_> = (update.notes.iter())
+                .map(|n| n.as_ref().unwrap_or_else(|e| e).as_str())
+                .collect();
             if update.done && update.serial == serial {
                 self.waiting = None;
                 document.progress.set(0.);
                 let count = document.graph.get_untracked().nodes().len();
-                document.status.set(format!(
-                    "Computed {count} nodes in {:.2} s",
-                    since.elapsed().as_secs_f32()
-                ));
+                document.status.set(if notes.is_empty() {
+                    let took = since.elapsed().as_secs_f32();
+                    format!("Computed {count} nodes in {took:.2} s")
+                } else {
+                    notes.join("   ")
+                });
                 break;
             }
         }
@@ -197,6 +217,68 @@ impl Widget for Window {
             cx.request_animation();
         }
         Propagation::Continue
+    }
+}
+
+impl Window {
+    fn shortcut(&self, cx: &mut EventCx<'_>, k: &KeyEvent) -> Propagation {
+        let held = cx.modifiers();
+        let Key::Character(key) = &k.key else {
+            return Propagation::Continue;
+        };
+        if !k.pressed || !held.command() {
+            return Propagation::Continue;
+        }
+        let document = self.document;
+        match (key.to_lowercase().as_str(), held.shift) {
+            ("n", false) => document.clear(),
+            ("o", false) => {
+                open_project(cx, document);
+            }
+            ("s", false) => save(cx, document),
+            ("s", true) => save_as(cx, document),
+            _ => return Propagation::Continue,
+        }
+        Propagation::Stop
+    }
+}
+
+/// Asks for a project and opens it. Whether there is one now.
+fn open_project(cx: &mut EventCx<'_>, document: Document) -> bool {
+    let request = file(FileDialogMode::Open, "Open project", "Project", "astra");
+    match cx.pick_path(&request) {
+        Some(path) => open_path(cx, document, &path),
+        None => false,
+    }
+}
+fn open_path(cx: &mut EventCx<'_>, document: Document, path: &Path) -> bool {
+    match document.open_file(path) {
+        Ok(()) => {
+            welcome::Memory::add(path);
+            true
+        }
+        Err(e) => {
+            Dialog::error(cx, &format!("{}: {e}", path.display()));
+            false
+        }
+    }
+}
+fn save(cx: &mut EventCx<'_>, document: Document) {
+    match document.file.get_untracked() {
+        Some(path) => save_to(cx, document, &path),
+        None => save_as(cx, document),
+    }
+}
+fn save_as(cx: &mut EventCx<'_>, document: Document) {
+    let request = file(FileDialogMode::Save, "Save project", "Project", "astra");
+    if let Some(path) = cx.pick_path(&request) {
+        save_to(cx, document, &path);
+    }
+}
+fn save_to(cx: &mut EventCx<'_>, document: Document, path: &Path) {
+    match document.save(path) {
+        Ok(()) => welcome::Memory::add(path),
+        Err(e) => Dialog::error(cx, &format!("{}: {e}", path.display())),
     }
 }
 
@@ -220,13 +302,11 @@ pub fn root(patient: bool) -> Element {
         sent: None,
         waiting: None,
         patient,
+        greet: !patient && welcome::wanted(),
     };
     Element::new(window).children([
         menu_bar(document, panels),
-        Press::new("graph", Size::new(24., 113.), tab(), move |_| {
-            panels.library_open.update(|v| *v = !*v)
-        })
-        .into(),
+        tabs(document, panels),
         library_panel(document),
         viewer_panel(document, options, panels),
         graph_panel(document, panels),
@@ -238,24 +318,59 @@ pub fn root(patient: bool) -> Element {
     ])
 }
 
-fn tab() -> impl FnMut(&mut PaintCx<'_>, parts::State) {
+/// The graphs of the project, one below the other at the left edge. The open one shows and
+/// hides the node library.
+fn tabs(document: Document, panels: Panels) -> Element {
+    Dynamic::new(
+        move || (document.sheet_names(), document.sheet.get()),
+        move |(names, open)| {
+            let mut column = Pins::layout();
+            for (i, name) in names.iter().enumerate() {
+                let y = i as f32 * 116.;
+                let press = Press::new(
+                    name.clone(),
+                    Size::new(24., 113.),
+                    tab(name.clone(), i == *open),
+                    move |_| {
+                        if document.sheet.get_untracked() == i {
+                            panels.library_open.update(|v| *v = !*v);
+                        } else {
+                            document.open_sheet(i);
+                        }
+                    },
+                );
+                column = column.at(move |r| Rect::from_xywh(r.x(), r.y() + y, 24., 113.), press);
+            }
+            column.build()
+        },
+    )
+    .into()
+}
+fn tab(name: String, open: bool) -> impl FnMut(&mut PaintCx<'_>, parts::State) {
     let mut text = TextCache::default();
-    move |cx, _| {
+    move |cx, state| {
         let r = cx.rect();
         let radii = CornerRadii {
             top_left: 4.,
             bottom_left: 4.,
             ..CornerRadii::ZERO
         };
-        cx.list().fill_rounded_rect(r, radii, colour::LINE);
+        let fill = match (open, state.hovered) {
+            (true, _) => colour::LINE,
+            (_, true) => Color::from_hex(0x474747),
+            _ => Color::from_hex(0x363636),
+        };
+        cx.list().fill_rounded_rect(r, radii, fill);
         let style = cx.styles().theme.typography.body.clone();
-        let layout = text.get(cx.fonts(), "graph", &style);
+        let layout = text.get(cx.fonts(), &name, &style);
         let size = layout.size();
         let at = Point::new(
             (r.center().x - size.height / 2.).round() - 1.,
-            (r.center().y + size.width / 2.).round(),
+            (r.center().y + size.width / 2.).min(r.max.y - 4.).round(),
         );
+        cx.list().push_clip(r);
         cx.list().text_upward(at, &layout, colour::TEXT);
+        cx.list().pop_clip();
     }
 }
 
@@ -278,38 +393,17 @@ fn menu_bar(document: Document, panels: Panels) -> Element {
             item(
                 "Open…",
                 Box::new(move |cx| {
-                    let request = file(FileDialogMode::Open, "Open project", "Project", "astra");
-                    let Some(path) = cx.pick_path(&request) else {
-                        return;
-                    };
-                    let read = std::fs::read_to_string(path).map_err(|e| e.to_string());
-                    if let Err(e) =
-                        read.and_then(|text| document.read_text(&text).map_err(String::from))
-                    {
-                        Dialog::error(cx, &e);
-                    }
+                    open_project(cx, document);
                 }),
             ),
-            item(
-                "Save as…",
-                Box::new(move |cx| {
-                    let request = file(FileDialogMode::Save, "Save project", "Project", "astra");
-                    let Some(text) = document.to_text() else {
-                        return Dialog::message(cx, "Save project", "The graph is empty.");
-                    };
-                    if let Some(path) = cx.pick_path(&request)
-                        && let Err(e) = std::fs::write(path, text)
-                    {
-                        Dialog::error(cx, &e.to_string());
-                    }
-                }),
-            ),
+            item("Save", Box::new(move |cx| save(cx, document))),
+            item("Save as…", Box::new(move |cx| save_as(cx, document))),
             MenuEntry::separator(),
             item(
                 "Export heightmap…",
                 Box::new(move |cx| {
                     let request = file(FileDialogMode::Save, "Export heightmap", "PNG", "png");
-                    let height = astra::reactive::untrack(|| document.layer(1));
+                    let height = untrack(|| document.layer(1));
                     let Some(field) = height.as_ref().and_then(field::Value::height) else {
                         let text = "The viewer shows no heightmap to export.";
                         return Dialog::message(cx, "Export heightmap", text);
@@ -321,22 +415,26 @@ fn menu_bar(document: Document, panels: Panels) -> Element {
                     }
                 }),
             ),
+            item(
+                "Run all export nodes",
+                Box::new(move |_| document.export.update(|e| *e += 1)),
+            ),
+            MenuEntry::separator(),
+            item("Welcome…", Box::new(move |cx| welcome::open(cx, document))),
         ])
     };
     let examples = move || {
-        let example = |name: &str, example: &'static document::Example| {
-            item(name, Box::new(move |_| document.load(example)))
-        };
-        Dropdown::new(vec![
-            MenuEntry::heading("Examples"),
-            example("Hydraulic erosion", &EROSION),
-            example("Textured mountain with a lake", &TEXTURED),
-            example("Dunes", &DUNES),
-        ])
+        let mut entries = vec![MenuEntry::heading("Examples")];
+        entries.extend(
+            EXAMPLES
+                .iter()
+                .map(|&(name, example)| item(name, Box::new(move |_| document.load(example)))),
+        );
+        Dropdown::new(entries)
     };
     let graph = move || {
         let can = |on: bool, entry: MenuEntry| entry.disabled(!on);
-        let (undo, redo) = astra::reactive::untrack(|| (document.can_undo(), document.can_redo()));
+        let (undo, redo) = untrack(|| (document.can_undo(), document.can_redo()));
         Dropdown::new(vec![
             can(
                 undo,
@@ -357,6 +455,22 @@ fn menu_bar(document: Document, panels: Panels) -> Element {
                 "Compute again",
                 Box::new(move |_| document.round.update(|r| *r += 1)),
             ),
+            MenuEntry::separator(),
+            item("New graph", Box::new(move |_| document.add_sheet())),
+            item(
+                "Rename graph…",
+                Box::new(move |cx| {
+                    let open = document.sheet.get_untracked();
+                    let name = untrack(|| document.sheet_names()).swap_remove(open);
+                    Dialog::prompt(cx, "Rename graph", name, move |name| {
+                        document.rename_sheet(&name);
+                    });
+                }),
+            ),
+            can(
+                untrack(|| document.sheet_names()).len() > 1,
+                item("Delete graph", Box::new(move |_| document.remove_sheet())),
+            ),
         ])
     };
     let view = move || {
@@ -365,7 +479,7 @@ fn menu_bar(document: Document, panels: Panels) -> Element {
         };
         Dropdown::new(vec![
             toggle("Node library", panels.library_open),
-            toggle("3D viewer", panels.viewer_open),
+            toggle("Viewer", panels.viewer_open),
             toggle("Node settings", panels.settings_open),
             toggle("Render settings", panels.render),
             MenuEntry::separator(),
@@ -420,9 +534,10 @@ fn menu_bar(document: Document, panels: Panels) -> Element {
 
 /// A mark of our own: peaks in a disc.
 fn logo(list: &mut DisplayList, r: Rect) {
+    let s = r.width() / 16.;
     list.push_rounded_clip(r, r.width() / 2.);
     list.fill_rect(r, Color::from_hex(0xC9C9C9));
-    let at = |x: f32, y: f32| Point::new(r.x() + x, r.y() + y);
+    let at = |x: f32, y: f32| Point::new(r.x() + x * s, r.y() + y * s);
     for (y, shade) in [(8., 0x8A8A8A), (11.5, 0x4A4A4A)] {
         let points = [
             at(-1., y + 3.),
@@ -431,7 +546,7 @@ fn logo(list: &mut DisplayList, r: Rect) {
             at(11., y - 0.5),
             at(17., y + 3.),
         ];
-        list.polyline(&points, 4.2, Color::from_hex(shade));
+        list.polyline(&points, 4.2 * s, Color::from_hex(shade));
     }
     list.pop_clip();
 }
@@ -534,14 +649,39 @@ fn viewer_panel(document: Document, options: Options, panels: Panels) -> Element
         },
         move |cx| {
             let anchor = cx.rect();
+            let flat = options.flat.get_untracked();
             let normals = options.normals.get_untracked();
-            Dropdown::new(vec![
-                MenuEntry::item("Shaded", None::<Icon>, move |_| options.normals.set(false))
-                    .selected(!normals),
-                MenuEntry::item("Normals", None::<Icon>, move |_| options.normals.set(true))
-                    .selected(normals),
-            ])
-            .open_at(cx, Rect::from_xywh(anchor.x() + 8., anchor.y(), 90., 20.));
+            let view = |name: &str, on: Signal<bool>, value: bool| {
+                MenuEntry::item(name, None::<Icon>, move |_| on.set_if_changed(value))
+                    .selected(on.get_untracked() == value)
+            };
+            let mut entries = vec![
+                view("3D terrain", options.flat, false),
+                view("2D map", options.flat, true),
+                MenuEntry::separator(),
+                view(
+                    if flat { "Values" } else { "Shaded" },
+                    options.normals,
+                    false,
+                ),
+                view("Normals", options.normals, true),
+            ];
+            if flat && !normals {
+                entries.push(MenuEntry::separator());
+                let chosen = options.palette;
+                entries.extend(PALETTES.iter().enumerate().map(|(i, name)| {
+                    MenuEntry::item(*name, None::<Icon>, move |_| chosen.set_if_changed(i))
+                        .selected(chosen.get_untracked() == i)
+                }));
+                let relief = options.relief;
+                let entry = MenuEntry::item("Hill shading", None::<Icon>, move |_| {
+                    relief.update(|v| *v = !*v);
+                });
+                entries.push(MenuEntry::separator());
+                entries.push(entry.selected(relief.get_untracked()));
+            }
+            Dropdown::new(entries)
+                .open_at(cx, Rect::from_xywh(anchor.x() + 8., anchor.y(), 90., 20.));
         },
     );
     Pins::layout()
@@ -771,7 +911,7 @@ fn tools(document: Document, panels: Panels) -> Vec<Element> {
             Some(parts::CUBE),
             Square,
             30.,
-            "Show or hide the 3D viewer",
+            "Show or hide the viewer",
             toggle(panels.viewer_open),
         ),
     ]

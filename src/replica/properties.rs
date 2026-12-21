@@ -1,17 +1,19 @@
 //! The panel on the right: the settings of the selected node.
-use super::document::{Control, Document, Settings, number};
-use super::eval::{BLEND_METHODS, MIX_METHODS};
+use super::defaults;
+use super::document::{Control, Document, Settings};
 use super::library::{Kind, specs};
+use super::nodes;
 use super::overlay::pin_button;
 use super::parts::{self, Pins, Press, centred, colour};
 use astra::layout::Align;
-use astra::reactive::{Signal, memo};
+use astra::reactive::{Signal, memo, signal};
 use astra::render::Border;
 use astra::style::TextRole;
 use astra::ui::{Element, EventCx};
 use astra::widgets::{
-    Button, ComboBox, Dialog, Dynamic, Flex, Icon, Label, NumberField, RangeBar, ScrollArea,
-    Section, Slider, TextField,
+    ArrayEditor, Button, ColorPicker, ComboBox, CurveEditor, Dialog, Dynamic, FilePathField, Flex,
+    GradientEditor, Icon, Label, NumberField, PointEditor, RangeBar, ScrollArea, Section, Slider,
+    TextField, XYPad,
 };
 use astra::{FileDialogMode, FileDialogRequest, Insets, Rect, Size};
 use std::rc::Rc;
@@ -54,9 +56,14 @@ fn node(document: Document, id: u64, settings: &Rc<Settings>) -> Element {
     let mut sections: Vec<Element> = sections(settings)
         .into_iter()
         .map(|(title, items)| {
-            Section::new(title).with(items.into_iter().map(|(kind, name, c)| row(kind, name, c)))
+            let row = |(kind, name, c)| row(spec.name, kind, name, c);
+            Section::new(title).with(items.into_iter().map(row))
         })
         .collect();
+    if spec.name.starts_with("Export") {
+        let export = Button::new("Export", move || document.export.update(|e| *e += 1));
+        sections.push(Section::new("Write the file").with([export.primary().into()]));
+    }
     if sections.is_empty() {
         let text = "This node has no settings.";
         let label = Label::new(text).role(TextRole::Muted).into();
@@ -176,11 +183,56 @@ fn toggle(name: &'static str, on: Signal<bool>) -> Element {
         .into()
 }
 
-fn row(kind: Kind, name: &'static str, control: Control) -> Element {
+fn row(node: &'static str, kind: Kind, name: &'static str, control: Control) -> Element {
     match control {
         Control::Flag(on) => toggle(name, on),
+        Control::File(path) => {
+            // Nodes that read a file ask for one that is there.
+            let mode = if node.starts_with("Export") {
+                FileDialogMode::Save
+            } else {
+                FileDialogMode::Open
+            };
+            let (kind, endings): (_, &[&str]) = match node {
+                "ExportAsset" => ("Mesh", &["obj", "stl", "ply"]),
+                "ExportCloudToPly" | "ExportPointsToPly" => ("Points", &["ply"]),
+                "ExportCloud" | "ExportPath" | "CloudFromCsv" | "PathFromCsv" => {
+                    ("Table", &["csv"])
+                }
+                "ExportHeightmap" | "ImportHeightmap" => ("Heightmap", &["png", "raw", "r16"]),
+                _ => ("Image", &["png"]),
+            };
+            FilePathField::new(name, path)
+                .mode(mode)
+                .filter(kind, endings)
+                .into()
+        }
+        Control::Place(at) => XYPad::new(name, at).into(),
+        Control::Points(points) => PointEditor::new(name, points).into(),
+        Control::Curve(curve) => CurveEditor::new(name, curve).into(),
+        Control::Color(color) => ColorPicker::new(name, color).into(),
+        Control::Gradient(gradient) => {
+            let stop = signal(0);
+            Flex::column().cross_align(Align::Fill).spacing(4.).with([
+                GradientEditor::new(name, gradient).selection(stop).into(),
+                ColorPicker::for_stop("Color of the stop", gradient, stop).into(),
+            ])
+        }
+        Control::Canvas(strokes) => {
+            let brush = signal(0.6);
+            Flex::column().cross_align(Align::Fill).spacing(4.).with([
+                ArrayEditor::new(name, strokes).brush(brush).into(),
+                Slider::new("Brush height", brush, 0.0..=1.)
+                    .precision(2)
+                    .into(),
+                Button::new("Clear", move || {
+                    strokes.update(|s| s.as_flattened_mut().fill(0.))
+                })
+                .into(),
+            ])
+        }
         Control::Number(value) => {
-            let (_, range, decimals) = number(kind, name);
+            let (_, range, decimals) = defaults::number(node, kind, name);
             match (kind, name) {
                 (Kind::Seed, _) => NumberField::new(name, value, range)
                     .precision(0)
@@ -231,14 +283,10 @@ fn row(kind: Kind, name: &'static str, control: Control) -> Element {
                 .with([Label::new(name).into(), buttons.build()])
         }
         Control::Choice(value) => {
-            let options: Vec<String> = match name {
-                "Method" => BLEND_METHODS.map(String::from).to_vec(),
-                "Mix Method" => MIX_METHODS.map(String::from).to_vec(),
-                "Type" => ["Perlin", "Ridged", "Billow", "Worley"]
-                    .map(String::from)
-                    .to_vec(),
-                _ => vec!["Default".into()],
-            };
+            let options: Vec<String> = nodes::options(node, name)
+                .iter()
+                .map(|&o| o.to_owned())
+                .collect();
             ComboBox::new(options, value).label(name).into()
         }
     }
@@ -292,15 +340,16 @@ fn tools(document: Document, settings: &Rc<Settings>) -> [Element; 9] {
         }
     };
     let about = format!(
-        "Category: {}\n\nInputs: {}\n\nOutputs: {}",
+        "{}\n\nCategory: {}\n\nInputs: {}\n\nOutputs: {}",
+        super::library::about(spec.name),
         spec.category,
         list(&spec.inputs),
         list(&spec.outputs)
     );
     let help = format!(
-        "{} has {} settings. A change recomputes this node and everything after it. \
+        "{}\n\nIt has {} settings. A change recomputes this node and everything after it. \
          Double-click a number to type a value.",
-        spec.name,
+        super::library::about(spec.name),
         spec.settings.len()
     );
     let page = format!(

@@ -6,11 +6,15 @@ struct Scene {
     sun: vec4f,      // direction towards it, whether it casts shadows
     field: vec4f,    // samples per side, mesh vertices per side, normal strength, gamma
     look: vec4f,     // wireframe, normals, coloured, tone mapping
+    map: vec4f,      // centre of the map, its size in viewer heights, width over height
+    tone: vec4f,     // lowest and highest value, colours of the map, its shading
+    size: vec4f,     // viewer in pixels, whether it is a map, whether there is ground
 }
 @group(0) @binding(0) var<uniform> u: Scene;
 @group(0) @binding(1) var heights: texture_2d<f32>;
 @group(0) @binding(2) var depths: texture_2d<f32>;
 @group(0) @binding(3) var colors: texture_2d<f32>;
+@group(0) @binding(4) var normals: texture_2d<f32>;
 
 struct Varying {
     @builtin(position) clip: vec4f,
@@ -23,6 +27,7 @@ const WALL = 1u;
 const BACKDROP = 2u;
 const PLANE = 3u;
 const WATER = 4u;
+const MAP = 5u;
 
 fn sample_at(map: texture_2d<f32>, uv: vec2f) -> vec4f {
     let last = vec2f(textureDimensions(map)) - 1.;
@@ -42,6 +47,11 @@ fn project(world: vec3f) -> vec4f {
     let near = u.forward.w;
     return vec4f(dot(d, u.right.xyz) * u.right.w, dot(d, u.up.xyz) * u.up.w, (w - near) * 1.001, w);
 }
+/// Where a place in the unit square is on the flat map.
+fn on_map(uv: vec2f) -> vec2f {
+    let p = (uv - u.map.xy) * u.map.z * 2.;
+    return vec2f(p.x / u.map.w, -p.y);
+}
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) kind: u32) -> Varying {
@@ -51,6 +61,11 @@ fn vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) kind: u32)
     if kind == BACKDROP {
         out.uv = corner;
         out.clip = vec4f(corner.x * 2. - 1., 1. - corner.y * 2., 1., 1.);
+        return out;
+    }
+    if kind == MAP {
+        out.uv = corner;
+        out.clip = vec4f(on_map(corner), 0.5, 1.);
         return out;
     }
     if kind == PLANE {
@@ -107,6 +122,34 @@ fn finish(color: vec3f) -> vec3f {
     return c;
 }
 
+/// The direction the ground faces, with the bumps of the normal map on it.
+fn facing(uv: vec2f) -> vec3f {
+    let texel = 1. / (u.field.x - 1.);
+    var slope = vec2f(
+        ground(uv + vec2f(texel, 0.)) - ground(uv - vec2f(texel, 0.)),
+        ground(uv + vec2f(0., texel)) - ground(uv - vec2f(0., texel)),
+    ) / (4. * texel) * u.field.z;
+    let bump = sample_at(normals, uv).xyz * 2. - 1.;
+    slope += vec2f(-bump.x, bump.y) / max(bump.z, 0.05) * u.field.z;
+    return normalize(vec3f(-slope.x, 1., -slope.y));
+}
+
+/// Colours of the map for a value from 0 to 1: grey, land or heat.
+fn palette(v: f32) -> vec3f {
+    if u.tone.z < 0.5 { return vec3f(v); }
+    if u.tone.z < 1.5 {
+        let low = mix(vec3f(0.17, 0.35, 0.24), vec3f(0.55, 0.60, 0.33), smoothstep(0., 0.35, v));
+        let high = mix(low, vec3f(0.56, 0.42, 0.30), smoothstep(0.3, 0.7, v));
+        return mix(high, vec3f(0.96), smoothstep(0.72, 1., v));
+    }
+    let dark = mix(vec3f(0.02, 0.02, 0.09), vec3f(0.55, 0.12, 0.42), smoothstep(0., 0.45, v));
+    let warm = mix(dark, vec3f(0.96, 0.48, 0.22), smoothstep(0.4, 0.75, v));
+    return mix(warm, vec3f(1., 0.96, 0.70), smoothstep(0.72, 1., v));
+}
+fn water_color(depth: f32) -> vec3f {
+    return mix(vec3f(0.36, 0.62, 0.70), vec3f(0.05, 0.22, 0.36), clamp(depth * 6., 0., 1.));
+}
+
 @fragment
 fn fragment(v: Varying) -> @location(0) vec4f {
     if v.kind == BACKDROP {
@@ -114,14 +157,27 @@ fn fragment(v: Varying) -> @location(0) vec4f {
         let g = mix(0.18, 0.345, pow(v.uv.y, 0.55));
         return vec4f(vec3f(g), 1.);
     }
-    let texel = 1. / (u.field.x - 1.);
-    let slope = vec2f(
-        ground(v.uv + vec2f(texel, 0.)) - ground(v.uv - vec2f(texel, 0.)),
-        ground(v.uv + vec2f(0., texel)) - ground(v.uv - vec2f(0., texel)),
-    ) / (4. * texel) * u.field.z;
-    let normal = normalize(vec3f(-slope.x, 1., -slope.y));
+    let line_width = fwidth(v.uv * 64.);
+    let grid_width = fwidth(v.world.xz * 4.);
+    let normal = facing(v.uv);
+    if v.kind == MAP {
+        var base = vec3f(0.5);
+        if u.size.w > 0.5 {
+            let height = sample_at(heights, v.uv).x;
+            base = palette(clamp((height - u.tone.x) / (u.tone.y - u.tone.x), 0., 1.));
+        }
+        if u.look.z > 0.5 {
+            let c = sample_at(colors, v.uv);
+            base = mix(base, c.rgb, c.a);
+        }
+        if u.look.y > 0.5 { base = normal.xzy * 0.5 + 0.5; }
+        else if u.tone.w > 0.5 { base *= 0.25 + 0.95 * max(dot(normal, u.sun.xyz), 0.); }
+        let depth = sample_at(depths, v.uv).x;
+        let wet = smoothstep(0.0004, 0.0016, depth);
+        return vec4f(mix(base, water_color(depth), wet * 0.85), 1.);
+    }
     if v.kind == PLANE {
-        let lines = abs(fract(v.world.xz * 4. + 0.5) - 0.5) / fwidth(v.world.xz * 4.);
+        let lines = abs(fract(v.world.xz * 4. + 0.5) - 0.5) / grid_width;
         let line = 1. - clamp(min(lines.x, lines.y), 0., 1.);
         let fade = 1. - smoothstep(1.2, 3., length(v.world.xz));
         let inside = all(abs(v.world.xz) < vec2f(1.));
@@ -136,18 +192,82 @@ fn fragment(v: Varying) -> @location(0) vec4f {
         let deep = clamp(depth * 6., 0., 1.);
         let view = normalize(u.eye.xyz - v.world);
         let glint = pow(max(dot(normalize(view + u.sun.xyz), vec3f(0., 1., 0.)), 0.), 120.);
-        let body = mix(vec3f(0.36, 0.62, 0.70), vec3f(0.05, 0.22, 0.36), deep);
-        return vec4f(finish(body + glint * 0.5), mix(0.55, 0.94, deep));
+        return vec4f(finish(water_color(depth) + glint * 0.5), mix(0.55, 0.94, deep));
     }
     if u.look.y > 0.5 { return vec4f(normal.xzy * 0.5 + 0.5, 1.); }
     var base = vec3f(0.86);
-    if u.look.z > 0.5 { base = pow(sample_at(colors, v.uv).rgb, vec3f(u.field.w / 2.)); }
+    if u.look.z > 0.5 {
+        let c = sample_at(colors, v.uv);
+        base = mix(base, pow(max(c.rgb, vec3f(0.)), vec3f(u.field.w / 2.)), c.a);
+    }
     let sky = 0.5 + 0.5 * normal.y;
     var color = base * (light * 1.1 + 0.13 * sky);
     if u.look.x > 0.5 {
-        let cells = v.uv * 64.;
-        let lines = abs(fract(cells + 0.5) - 0.5) / fwidth(cells);
+        let lines = abs(fract(v.uv * 64. + 0.5) - 0.5) / line_width;
         color = mix(vec3f(0.37, 0.51, 0.67), color, clamp(min(lines.x, lines.y), 0., 1.) * 0.85);
     }
     return vec4f(finish(color), 1.);
+}
+
+// Points and the pieces of paths: a line with round ends between two places, as wide as
+// it says in pixels, whatever the distance.
+struct Mark {
+    @builtin(position) clip: vec4f,
+    @location(0) @interpolate(flat) ends: vec4f, // both ends in pixels
+    @location(1) @interpolate(flat) color: vec4f,
+    @location(2) @interpolate(flat) radius: f32,
+}
+fn place(p: vec3f) -> vec4f {
+    if u.size.z > 0.5 { return vec4f(on_map(p.xy), 0.4, 1.); }
+    // On the ground if there is some, or as high as the value says.
+    let y = select(p.z * u.eye.w, ground(p.xy), u.size.w > 0.5) + 0.006;
+    return project(vec3f(p.x * 2. - 1., y, p.y * 2. - 1.));
+}
+fn pixel(clip: vec4f) -> vec2f {
+    return (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * u.size.xy;
+}
+@vertex
+fn mark(
+    @builtin(vertex_index) index: u32,
+    @location(0) start: vec4f, // and the radius
+    @location(1) end: vec4f,
+    @location(2) color: vec4f,
+) -> Mark {
+    var out: Mark;
+    let a = place(start.xyz);
+    let b = place(end.xyz);
+    let near = u.forward.w;
+    if a.w <= near || b.w <= near {
+        out.clip = vec4f(2., 2., 2., 1.);
+        return out;
+    }
+    let p = pixel(a);
+    let q = pixel(b);
+    out.ends = vec4f(p, q);
+    out.color = color;
+    out.radius = start.w * u.size.y / 480.;
+    var along = vec2f(1., 0.);
+    if distance(p, q) > 0.01 { along = normalize(q - p); }
+    let across = vec2f(-along.y, along.x);
+    let far = (index & 1u) == 1u;
+    let side = f32((index >> 1u) & 1u) * 2. - 1.;
+    let reach = out.radius + 1.5;
+    let corner = select(p - along * reach, q + along * reach, far) + across * side * reach;
+    let at = select(a, b, far);
+    let ndc = (corner / u.size.xy * 2. - 1.) * vec2f(1., -1.);
+    // A little nearer than the ground it lies on.
+    out.clip = vec4f(ndc * at.w, at.z - 0.004, at.w);
+    return out;
+}
+@fragment
+fn mark_color(v: Mark) -> @location(0) vec4f {
+    let p = v.clip.xy - v.ends.xy;
+    let line = v.ends.zw - v.ends.xy;
+    let t = clamp(dot(p, line) / max(dot(line, line), 1e-6), 0., 1.);
+    let edge = distance(p, line * t);
+    let alpha = clamp(v.radius + 0.5 - edge, 0., 1.);
+    if alpha <= 0. { discard; }
+    // Dots have a dark rim, so that they show on light ground too.
+    let rim = smoothstep(v.radius - 1.6, v.radius - 0.6, edge) * step(dot(line, line), 1e-4);
+    return vec4f(mix(v.color.rgb, vec3f(0.04), rim), v.color.a * alpha);
 }

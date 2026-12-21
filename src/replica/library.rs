@@ -16,6 +16,15 @@ pub enum Kind {
     Choice,
     Range,
     Text,
+    File,
+    /// A place in the unit square.
+    Vector,
+    Points,
+    /// A painted heightmap.
+    Canvas,
+    Gradient,
+    Color,
+    Curve,
 }
 
 #[derive(Debug)]
@@ -77,7 +86,14 @@ fn parse(line: &'static str) -> Spec {
                 "b" => Kind::Flag,
                 "e" => Kind::Choice,
                 "r" => Kind::Range,
-                "p" | "t" => Kind::Text,
+                "t" => Kind::Text,
+                "p" => Kind::File,
+                "v" => Kind::Vector,
+                "q" => Kind::Points,
+                "a" => Kind::Canvas,
+                "g" => Kind::Gradient,
+                "l" => Kind::Color,
+                "u" => Kind::Curve,
                 _ => return None,
             };
             Some((kind, name))
@@ -90,6 +106,14 @@ fn parse(line: &'static str) -> Spec {
         outputs,
         settings,
     }
+}
+
+/// What a kind does, in a sentence or two.
+pub fn about(name: &str) -> &'static str {
+    let mut lines = include_str!("about.txt").lines();
+    lines
+        .find_map(|l| l.split_once('|').filter(|(n, _)| *n == name))
+        .map_or("", |(_, text)| text)
 }
 
 pub fn find(name: &str) -> Option<usize> {
@@ -159,6 +183,8 @@ pub fn color(name: &str) -> Option<Color> {
         "texture" => 0xBD93F9,
         "cloud" => 0x8BE9FD,
         "path" => 0xFFB86C,
+        "vector" => 0x50FA7B,
+        "kernel" => 0xF1FA8C,
         _ => return None,
     }))
 }

@@ -1,19 +1,12 @@
 //! Computes the graph on a thread of its own, so the interface never waits for it.
-use super::field::{self, Erosion, Field, Fractal, Shape, Value};
-use super::library::{Spec, specs};
+use super::field::Value;
+use super::library::specs;
+use super::nodes::{self, Node, Setting, files, texture};
 use astra::{Color, render::GpuLayer};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
-
-/// The value of a setting, detached from the signals of the interface.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Setting {
-    Number(f64),
-    Flag(bool),
-    Choice(usize),
-    Range(f64, f64),
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
@@ -31,6 +24,10 @@ pub struct Job {
     pub resolution: usize,
     /// A new number throws away earlier results.
     pub round: u64,
+    /// A new number writes the files of all export nodes.
+    pub export: u64,
+    /// The name that export nodes can put in front of theirs.
+    pub project: String,
 }
 
 #[derive(Clone)]
@@ -48,6 +45,8 @@ pub struct Update {
     pub serial: u64,
     pub results: Results,
     pub done: bool,
+    /// Files written, and what went wrong.
+    pub notes: Vec<Result<String, String>>,
 }
 
 /// The thread, for as long as this is held.
@@ -62,7 +61,7 @@ impl Worker {
         let (outbox, updates) = mpsc::channel();
         std::thread::spawn(move || {
             let mut cache = HashMap::new();
-            let mut round = 0;
+            let (mut round, mut exported) = (0, 0);
             let mut next = inbox.recv().ok();
             while let Some((mut serial, mut job)) = next.take() {
                 // Only the newest request matters.
@@ -79,11 +78,17 @@ impl Worker {
                     if n > full || (n == 256 && full <= 512) {
                         continue;
                     }
-                    let results = run(&job, n, &mut cache);
+                    let done = n == full;
+                    let files = done.then_some(job.export != exported);
+                    let (results, notes) = run(&job, n, &mut cache, files);
+                    if done {
+                        exported = job.export;
+                    }
                     let update = Update {
                         serial,
                         results,
-                        done: n == full,
+                        done,
+                        notes,
                     };
                     if outbox.send(update).is_err() {
                         return;
@@ -114,20 +119,31 @@ impl Worker {
 
 type Cache = HashMap<u64, Arc<Computed>>;
 
-/// Computes what changed since the results in `cache`, which keeps only this run's.
-fn run(job: &Job, n: usize, cache: &mut Cache) -> Results {
+/// Computes what changed since the results in `cache`, which keeps only this run's. Files
+/// are written only if `files` is given: those of nodes that export by themselves, or with
+/// `true` those of all.
+fn run(
+    job: &Job,
+    n: usize,
+    cache: &mut Cache,
+    files: Option<bool>,
+) -> (Results, Vec<Result<String, String>>) {
     let mut keys: HashMap<u64, u64> = HashMap::new();
     let mut kept = Cache::new();
     let mut results = Results::new();
+    let mut notes = Vec::new();
     for step in &job.steps {
+        let spec = &specs()[step.spec];
         let mut hasher = DefaultHasher::new();
         (step.spec, n).hash(&mut hasher);
-        for (_, value) in &step.settings {
-            match *value {
-                Setting::Number(v) => v.to_bits().hash(&mut hasher),
-                Setting::Flag(v) => v.hash(&mut hasher),
-                Setting::Choice(v) => v.hash(&mut hasher),
-                Setting::Range(a, b) => (a.to_bits(), b.to_bits()).hash(&mut hasher),
+        for (name, value) in &step.settings {
+            hash_setting(value, &mut hasher);
+            if let ("File", Setting::Text(path)) = (*name, value) {
+                // A file that changed on disk counts as a new value.
+                let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+                (!spec.outputs.is_empty())
+                    .then_some(changed)
+                    .hash(&mut hasher);
             }
         }
         for input in &step.inputs {
@@ -137,7 +153,9 @@ fn run(job: &Job, n: usize, cache: &mut Cache) -> Results {
         }
         let key = hasher.finish();
         keys.insert(step.id, key);
-        let computed = cache.get(&key).cloned().unwrap_or_else(|| {
+        let known = cache.get(&key).cloned();
+        let fresh = known.is_none();
+        let computed = known.unwrap_or_else(|| {
             let inputs: Vec<Option<Value>> = step
                 .inputs
                 .iter()
@@ -146,8 +164,13 @@ fn run(job: &Job, n: usize, cache: &mut Cache) -> Results {
                     results.get(&node)?.outputs.get(port)?.clone()
                 })
                 .collect();
-            let spec = &specs()[step.spec];
-            let outputs = compute(spec, &step.settings, &inputs, n);
+            let node = Node::new(spec, &step.settings, &inputs, n);
+            // One broken node must not take the others with it.
+            let outputs = catch_unwind(AssertUnwindSafe(|| nodes::compute(&node)));
+            let outputs = outputs.unwrap_or_else(|_| {
+                notes.push(Err(format!("{} failed.", spec.name)));
+                vec![None; spec.outputs.len()]
+            });
             let shown = outputs.iter().chain(&inputs).flatten().next();
             Arc::new(Computed {
                 picture: shown.map(picture),
@@ -155,6 +178,22 @@ fn run(job: &Job, n: usize, cache: &mut Cache) -> Results {
                 outputs,
             })
         });
+        let node = Node::new(spec, &step.settings, &computed.inputs, n);
+        let path = match node.find("File") {
+            Some(Setting::Text(path)) => path.as_str(),
+            _ => "",
+        };
+        if files.is_some() && !path.is_empty() && computed.outputs.iter().any(Option::is_none) {
+            notes.push(Err(format!("{}: cannot read {path}", spec.name)));
+        }
+        if let Some(all) = files
+            && spec.name.starts_with("Export")
+            && (all || fresh && node.on("Auto Export on Node Update"))
+        {
+            notes.push(
+                files::export(&node, &job.project).map(|path| format!("Wrote {}", path.display())),
+            );
+        }
         kept.insert(key, computed.clone());
         results.insert(step.id, computed);
     }
@@ -165,541 +204,489 @@ fn run(job: &Job, n: usize, cache: &mut Cache) -> Results {
         }
     }
     *cache = kept;
-    results
+    (results, notes)
+}
+
+fn hash_setting(value: &Setting, hasher: &mut DefaultHasher) {
+    let mut numbers = |values: &mut dyn Iterator<Item = f32>| {
+        values.for_each(|v| v.to_bits().hash(hasher));
+    };
+    match value {
+        Setting::Number(v) => v.to_bits().hash(hasher),
+        Setting::Flag(v) => v.hash(hasher),
+        Setting::Choice(v) => v.hash(hasher),
+        Setting::Range(a, b) => (a.to_bits(), b.to_bits()).hash(hasher),
+        Setting::Text(v) => v.hash(hasher),
+        Setting::Place(v) => numbers(&mut v.iter().copied()),
+        Setting::Points(v) => numbers(&mut v.iter().flatten().copied()),
+        Setting::Color(v) => numbers(&mut v.iter().copied()),
+        Setting::Gradient(v) => numbers(
+            &mut v
+                .iter()
+                .flat_map(|(t, c)| [*t].into_iter().chain(c.iter().copied())),
+        ),
+        Setting::Curve(v) => numbers(&mut v.iter().copied()),
+        Setting::Canvas(v) => numbers(&mut v.data.iter().copied()),
+    }
 }
 
 /// A 128 pixel picture of a value.
 fn picture(value: &Value) -> GpuLayer {
     const SIDE: usize = 128;
-    let at = |i: usize| {
-        (
-            (i % SIDE) as f32 / (SIDE - 1) as f32,
-            (i / SIDE) as f32 / (SIDE - 1) as f32,
-        )
-    };
-    let pixels: Vec<Color> = match value {
-        Value::Height(field) => {
-            let (lo, hi) = field.range();
-            let span = (hi - lo).max(1e-6);
-            (0..SIDE * SIDE)
-                .map(|i| {
-                    let (x, y) = at(i);
-                    let v = (field.at(x, y) - lo) / span;
-                    Color::rgba(v, v, v, 1.)
-                })
-                .collect()
-        }
-        Value::Texture(texture) => {
-            let (n, colors) = &**texture;
-            (0..SIDE * SIDE)
-                .map(|i| {
-                    let (x, y) = at(i);
-                    let last = (n - 1) as f32;
-                    let [r, g, b] = colors[(y * last) as usize * n + (x * last) as usize];
-                    Color::rgba(r, g, b, 1.)
-                })
-                .collect()
-        }
-    };
+    let pixels: Vec<Color> = texture::picture_of(value, SIDE)
+        .data
+        .iter()
+        .map(|&[r, g, b, a]| Color::rgba(r, g, b, a))
+        .collect();
     GpuLayer::from_pixels(SIDE as u32, SIDE as u32, &pixels)
-}
-
-struct Settings<'a>(&'a [(&'static str, Setting)]);
-impl Settings<'_> {
-    fn get(&self, name: &str) -> Option<Setting> {
-        self.0.iter().find(|(n, _)| *n == name).map(|&(_, v)| v)
-    }
-    fn number(&self, name: &str, default: f32) -> f32 {
-        match self.get(name) {
-            Some(Setting::Number(v)) => v as f32,
-            _ => default,
-        }
-    }
-    fn flag(&self, name: &str) -> bool {
-        self.get(name) == Some(Setting::Flag(true))
-    }
-    fn choice(&self, name: &str) -> usize {
-        match self.get(name) {
-            Some(Setting::Choice(v)) => v,
-            _ => 0,
-        }
-    }
-    fn fractal(&self, shape: Shape) -> Fractal {
-        Fractal {
-            shape,
-            frequency: self.number("Spatial Frequency", 2.),
-            octaves: self.number("Octaves", 8.).clamp(1., 12.) as u32,
-            persistence: self.number("Persistence", 0.5),
-            lacunarity: self.number("Lacunarity", 2.),
-            seed: self.number("Seed", 0.) as u32,
-            weight: self.number("Weight", 0.7),
-        }
-    }
-}
-
-/// One node. Kinds without a computation of their own hand their input on.
-fn compute(
-    spec: &Spec,
-    settings: &[(&'static str, Setting)],
-    inputs: &[Option<Value>],
-    n: usize,
-) -> Vec<Option<Value>> {
-    let s = Settings(settings);
-    let input = |name: &str| {
-        let i = spec.inputs.iter().position(|(_, n)| *n == name)?;
-        inputs.get(i)?.as_ref()?.height().cloned()
-    };
-    let first = || inputs.iter().flatten().find_map(|v| v.height().cloned());
-    let (dx, dy) = (input("dx").or_else(|| input("dr")), input("dy"));
-    let make = |f: &(dyn Fn(f32, f32) -> f32 + Sync)| {
-        Field::generate(n, |x, y| {
-            let shift = |d: &Option<Arc<Field>>| d.as_ref().map_or(0., |d| d.at(x, y) * 0.5);
-            f(x + shift(&dx), y + shift(&dy))
-        })
-    };
-    let fbm = |shape| {
-        let f = s.fractal(shape);
-        make(&|x, y| f.sample(x, y)).normalized()
-    };
-    let centred =
-        |f: &(dyn Fn(f32) -> f32 + Sync)| make(&|x, y| f(((x - 0.5).hypot(y - 0.5) * 2.).min(1.)));
-    let mut extra: HashMap<&str, Value> = HashMap::new();
-    let mut texture = None;
-    let sub = spec.category.split('/').nth(1).unwrap_or_default();
-    let out: Option<Field> = match (spec.group(), sub, spec.name) {
-        (_, "Coherent", name) => Some(match name {
-            "NoiseRidged" | "NoiseJordan" | "NoiseSwiss" => fbm(Shape::Ridged),
-            "NoisePingpong" => fbm(Shape::Billow),
-            "NoiseFbm" => fbm([Shape::Smooth, Shape::Ridged, Shape::Billow, Shape::Cells]
-                [s.choice("Type").min(3)]),
-            "Noise" => {
-                let f = Fractal {
-                    octaves: 1,
-                    ..s.fractal(Shape::Smooth)
-                };
-                make(&|x, y| f.sample(x, y)).normalized()
-            }
-            _ if name.starts_with("Voron") || name.starts_with("Polygon") => fbm(Shape::Cells),
-            _ if name.starts_with("Vorol") || name == "Vororand" => fbm(Shape::Edges),
-            "GaborWaveFbm" | "Phasor" => {
-                let f = s.fractal(Shape::Smooth);
-                make(&|x, y| {
-                    ((f.sample(x, y) * 9. + (x + y) * 5.).sin() * 0.5 + 0.5) * f.sample(y, x)
-                })
-                .normalized()
-            }
-            _ => fbm(Shape::Smooth),
-        }),
-        (_, "Random", _) => {
-            let f = Fractal {
-                frequency: n as f32 * 0.5,
-                octaves: 1,
-                ..s.fractal(Shape::Smooth)
-            };
-            Some(make(&|x, y| f.sample(x, y)))
-        }
-        (_, "Function", name) => {
-            let k = s.number("Spatial Frequency", s.number("kw", 2.)).max(0.5);
-            Some(match name {
-                "Constant" => make(&|_, _| s.number("value", 0.5)),
-                "Slope" => make(&|x, _| x),
-                "Step" => make(&|x, _| if x > 0.5 { 1. } else { 0. }),
-                "Paraboloid" => centred(&|r| 1. - r * r),
-                "GaussianPulse" => centred(&|r| (-r * r * 6.).exp()),
-                "BumpLorentzian" => centred(&|r| 1. / (1. + r * r * 12.)),
-                "Bump" => centred(&|r| (1. - r * r).powi(2)),
-                "WaveSine" => make(&|x, _| (x * k * std::f32::consts::TAU).sin() * 0.5 + 0.5),
-                "WaveSquare" => make(&|x, _| if (x * k).fract() < 0.5 { 1. } else { 0. }),
-                "WaveTriangular" => make(&|x, _| 1. - ((x * k).fract() * 2. - 1.).abs()),
-                "WaveDune" => make(&|x, y| {
-                    let t = (x * k + field::noise(x * 2., y * 2., 3) * 0.3).rem_euclid(1.);
-                    if t < 0.75 { t / 0.75 } else { (1. - t) / 0.25 }
-                }),
-                _ => centred(&|r| 1. - r),
-            })
-        }
-        (_, "Geological", name) => {
-            let ridges = s.fractal(Shape::Ridged);
-            let soft = s.fractal(Shape::Smooth);
-            Some(
-                match name {
-                    "Crater" => make(&|x, y| {
-                        let r =
-                            (x - 0.5).hypot(y - 0.5) * 3.4 + 0.1 * field::noise(x * 6., y * 6., 1);
-                        if r < 1. {
-                            r * r
-                        } else {
-                            (-(r - 1.) * 5.).exp()
-                        }
-                    }),
-                    "Multisteps" | "Plates" | "Badlands" => make(&|x, y| {
-                        let v = soft.sample(x, y) * 9.;
-                        (v.floor() + v.fract().powi(6)) / 9.
-                    }),
-                    "BasaltField" => make(&|x, y| {
-                        Fractal {
-                            shape: Shape::Cells,
-                            octaves: 2,
-                            frequency: 9.,
-                            ..soft
-                        }
-                        .sample(x, y)
-                    }),
-                    "Rift" => make(&|x, y| (soft.sample(x, y) - 0.5).abs().sqrt()),
-                    _ => make(&|x, y| {
-                        let warp = field::noise(x * 3., y * 3., soft.seed) * 0.12;
-                        let r = ((x - 0.5 + warp).hypot(y - 0.5 - warp) * 2.).min(1.);
-                        let base = (1. - r) * (1. - r) * (3. - 2. * (1. - r));
-                        base * (0.55 + 0.75 * ridges.sample(x, y))
-                    }),
-                }
-                .normalized(),
-            )
-        }
-        ("Erosion", "Hydraulic", name) => input("input").map(|h| {
-            if name == "HydraulicStreamLog" || name == "HydraulicProcedural" {
-                let flow = field::flow(&h.blurred(s.number("Prefilter Radius", 0.) * 0.05));
-                let depth = s.number("Erosion Strength", 0.04) * 4.;
-                let carved = flow.blurred(0.004).map(|a| (a - 0.12).max(0.) * depth);
-                let result = h.zip(&carved, |h, c| h - c);
-                extra.insert("flow_map", Value::Height(Arc::new(flow)));
-                extra.insert("erosion", Value::Height(Arc::new(carved)));
-                return result;
-            }
-            let ridge = s.flag("Enable Ridge Forcing").then(|| {
-                let k = s.number("Ridge Spatial Frequency", 32.) / 4.;
-                let amount = s.number("Ridge Height", 0.1) * 0.12;
-                let shape = Fractal {
-                    shape: Shape::Ridged,
-                    frequency: k,
-                    octaves: 2,
-                    persistence: 0.5,
-                    lacunarity: 2.,
-                    seed: 5,
-                    weight: 0.,
-                };
-                h.zip(
-                    &Field::generate(n, |x, y| shape.sample(x, y) * amount),
-                    |h, r| h + r * h,
-                )
-            });
-            let start = ridge.unwrap_or_else(|| (*h).clone());
-            let erosion = Erosion {
-                density: s.number("Particle Density", 0.5).min(4.),
-                seed: s.number("Seed", 0.) as u32,
-                capacity: s.number("Sediment Capacity", 5.),
-                erosion: s.number("Erosion Rate", 0.05),
-                deposition: s.number("Deposition Rate", 0.2),
-                inertia: s.number("Particle Inertia Factor", 0.2).clamp(0., 0.98),
-                drag: s.number("Velocity Drag Rate", 0.001),
-                evaporation: s.number("Evaporation Rate", 0.001),
-                deposit_only: s.flag("Deposition Only Mode"),
-                bias: s
-                    .flag("Enable Directional Bias")
-                    .then(|| s.number("Directional Bias Angle", 0.).to_radians()),
-            };
-            // Past this size only the change is computed coarsely; the detail stays.
-            const LARGEST: usize = 1024;
-            let [mut result, removed, laid] = if n > LARGEST {
-                let coarse = start.resized(LARGEST);
-                let [end, removed, laid] = erosion.run(&coarse);
-                let change = end.zip(&coarse, |a, b| a - b);
-                [
-                    start.zip(&change, |h, c| h + c),
-                    removed.resized(n),
-                    laid.resized(n),
-                ]
-            } else {
-                erosion.run(&start)
-            };
-            if s.flag("Enable Bedrock Resistance") {
-                // Steep and low ground may lose less.
-                let gap = 0.02 + s.number("Bedrock Elevation Gap", 0.05) * 1.6;
-                result = result.zip(&h, |r, h| r.max(h - gap * (0.35 + h)));
-            }
-            if let Some(bedrock) = input("bedrock") {
-                result = result.zip(&bedrock, f32::max);
-            }
-            extra.insert("erosion", Value::Height(Arc::new(removed)));
-            extra.insert("deposition", Value::Height(Arc::new(laid)));
-            result
-        }),
-        ("Erosion", "Deposition", _) => input("input").map(|h| {
-            let talus = s.number("Slope", 1.).max(0.05);
-            let passes = (s.number("Duration", 0.3) * 120.).clamp(1., 200.) as usize;
-            field::relax(&h, talus, passes)
-        }),
-        ("Erosion", "Stratify", _) => input("input").map(|h| {
-            let layers = s.fractal(Shape::Smooth);
-            let step = |x: f32| x.floor() + x.fract().powi(3) * 0.75 + x.fract() * 0.25;
-            Field::generate(n, |x, y| {
-                let v = h.at(x, y);
-                let tilt = layers.sample(x, y) * 1.5 + x * 1.2;
-                (step(v * 11. + tilt) - tilt) / 11.
-            })
-        }),
-        ("Filter", _, name) => first().map(|h| match name {
-            "Laplace" | "PostProcess" | "Gain" | "Rescale" | "Remap" => (*h).clone(),
-            "GammaCorrection" | "GammaCorrectionLocal" => {
-                let gamma = s.number("gamma", 1.).max(0.05);
-                h.map(|v| v.max(0.).powf(1. / gamma))
-            }
-            "Plateau" | "Saturate" | "RecurveKura" => {
-                h.map(|v| 1. / (1. + (-(v - 0.5) * 12.).exp()))
-            }
-            "ShiftElevation" => h.map(|v| v + s.number("shift", 0.)),
-            "ReverseAboveThreshold" => h.map(|v| if v > 0.5 { 1. - v } else { v }),
-            "Fold" => h.map(|v| 1. - (v * 2. - 1.).abs()),
-            "FillTalus" | "ProjectTalus" => field::relax(&h, 1., 40),
-            "Clamp" | "ClampOblique" => h.map(|v| v.clamp(0.2, 0.8)),
-            _ => h.blurred(s.number("radius", 0.02)),
-        }),
-        ("Boundaries", _, _) => first().map(|h| {
-            Field::generate(n, |x, y| {
-                let edge = x.min(1. - x).min(y).min(1. - y) * 5.;
-                let t = edge.clamp(0., 1.);
-                h.at(x, y) * t * t * (3. - 2. * t)
-            })
-        }),
-        ("Operator", "Blend", _) => {
-            let a = inputs.first().and_then(|v| v.as_ref()?.height().cloned());
-            let b = inputs.get(1).and_then(|v| v.as_ref()?.height().cloned());
-            match (a, b) {
-                (Some(a), Some(b)) => {
-                    let method = s.choice("Method");
-                    Some(a.zip(&b, |a, b| mix(method, a, b)))
-                }
-                (a, b) => a.or(b).map(|h| (*h).clone()),
-            }
-        }
-        ("Operator", "Transform", name) => first().map(|h| {
-            let k = s.fractal(Shape::Smooth);
-            let angle = s.number("angle", 30.).to_radians();
-            Field::generate(n, |x, y| match name {
-                "Rotate" => {
-                    let (u, v) = (x - 0.5, y - 0.5);
-                    h.at(
-                        0.5 + u * angle.cos() - v * angle.sin(),
-                        0.5 + u * angle.sin() + v * angle.cos(),
-                    )
-                }
-                "Zoom" => h.at(0.25 + x * 0.5, 0.25 + y * 0.5),
-                "Warp" => h.at(
-                    x + (k.sample(x, y) - 0.5) * 0.3,
-                    y + (k.sample(y, x) - 0.5) * 0.3,
-                ),
-                _ => h.at((x + 0.25).fract(), y),
-            })
-        }),
-        ("Math", _, name) => first().map(|h| match name {
-            "Inverse" => h.map(|v| 1. - v),
-            "Abs" | "AbsSmooth" => h.map(|v| (v * 2. - 1.).abs()),
-            "Cos" => h.map(|v| (v * std::f32::consts::TAU).cos() * 0.5 + 0.5),
-            "Smoothstep" => h.map(|v| {
-                let t = v.clamp(0., 1.);
-                t * t * (3. - 2. * t)
-            }),
-            _ if name.starts_with("Gradient") => h.slope().normalized(),
-            _ => (*h).clone(),
-        }),
-        ("Terrain Features", _, _) => first().map(|h| h.slope().blurred(0.004).normalized()),
-        ("Hydrology", _, name) => first().map(|h| {
-            let level = s.number("Elevation", 0.35);
-            if name.starts_with("Flow") {
-                return field::flow(&h).map(|a| ((a - 0.45) * 0.1).max(0.));
-            }
-            h.map(|v| (level - v).max(0.))
-        }),
-        ("Texture", _, _) if spec.outputs.iter().any(|(t, _)| *t == "texture") => {
-            let shade = input("level").or_else(first);
-            texture = match (shade, inputs.iter().flatten().next()) {
-                (Some(level), _) => {
-                    let level = Arc::unwrap_or_clone(level).normalized();
-                    let reverse = s.flag("reverse_colormap");
-                    let colors = level
-                        .data
-                        .iter()
-                        .map(|&v| gradient(if reverse { 1. - v } else { v }))
-                        .collect();
-                    Some(Value::Texture(Arc::new((level.n, colors))))
-                }
-                (None, Some(value)) => Some(value.clone()),
-                _ => None,
-            };
-            None
-        }
-        _ => first().map(|h| (*h).clone()),
-    };
-    let result = out.map(|mut field| {
-        if let Some(control) = input("envelope") {
-            field = field.zip(&control, |a, b| a * b);
-        }
-        if let (Some(mask), Some(before)) = (input("mask"), input("input")) {
-            let change = field.zip(&before, |a, b| a - b);
-            let kept = change.zip(&mask, |c, m| c * m);
-            field = before.zip(&kept, |b, c| b + c);
-        }
-        if let Some(before) = input("input") {
-            let amount = s.number("Mix Factor", 1.);
-            let method = s.choice("Mix Method");
-            if amount < 1. || method > 0 {
-                field = before.zip(&field, |a, b| a + (mix_method(method, a, b) - a) * amount);
-            }
-        }
-        post(field, &s)
-    });
-    let result = result.map(|f| Value::Height(Arc::new(f)));
-    let main = spec
-        .outputs
-        .iter()
-        .position(|(_, n)| *n == "output")
-        .unwrap_or(0);
-    spec.outputs
-        .iter()
-        .enumerate()
-        .map(|(i, (kind, name))| match *kind {
-            "texture" => texture.clone(),
-            "heightmap" if i == main => result.clone(),
-            "heightmap" => extra.get(name).cloned().or_else(|| result.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-pub const BLEND_METHODS: [&str; 8] = [
-    "add",
-    "exclusion",
-    "maximum",
-    "minimum",
-    "multiply",
-    "overlay",
-    "soft",
-    "substract",
-];
-fn mix(method: usize, a: f32, b: f32) -> f32 {
-    match method {
-        0 => (a + b) * 0.5,
-        1 => (a - b).abs(),
-        2 => a.max(b),
-        3 => a.min(b),
-        4 => a * b,
-        5 if a < 0.5 => 2. * a * b,
-        5 => 1. - 2. * (1. - a) * (1. - b),
-        6 => a * (0.5 + b * 0.5),
-        _ => a - b,
-    }
-}
-pub const MIX_METHODS: [&str; 4] = ["replace", "add", "max", "min"];
-fn mix_method(method: usize, a: f32, b: f32) -> f32 {
-    match method {
-        0 => b,
-        1 => a + b,
-        2 => a.max(b),
-        _ => a.min(b),
-    }
-}
-
-/// The settings every heightmap node ends with.
-fn post(mut field: Field, s: &Settings<'_>) -> Field {
-    if s.flag("Invert Output") {
-        field = field.map(|v| 1. - v);
-    }
-    let gamma = s.number("Gamma", 1.);
-    let gain = s.number("Gain", 1.);
-    if gamma != 1. {
-        field = field.map(|v| v.max(0.).powf(1. / gamma.max(0.01)));
-    }
-    if gain != 1. {
-        field = field.map(|v| {
-            let v = v.clamp(0., 1.);
-            if v < 0.5 {
-                0.5 * (2. * v).powf(gain)
-            } else {
-                1. - 0.5 * (2. - 2. * v).powf(gain)
-            }
-        });
-    }
-    let radius = s.number("Smoothing Radius", 0.);
-    if radius > 0. {
-        field = field.blurred(radius);
-    }
-    if let Some(Setting::Range(lo, hi)) = s.get("Saturation Range")
-        && (lo, hi) != (0., 1.)
-    {
-        field = field.map(|v| v.clamp(lo as f32, hi as f32));
-    }
-    if let Some(Setting::Range(lo, hi)) = s.get("Remap Range")
-        && (lo, hi) != (0., 1.)
-    {
-        let (lo, hi) = (lo as f32, hi as f32);
-        field = field.normalized().map(|v| lo + v * (hi - lo));
-    }
-    field
-}
-
-/// Sea floor to snow.
-fn gradient(t: f32) -> [f32; 3] {
-    const STOPS: [(f32, [f32; 3]); 7] = [
-        (0., [0.05, 0.13, 0.36]),
-        (0.3, [0.16, 0.36, 0.62]),
-        (0.38, [0.78, 0.70, 0.50]),
-        (0.46, [0.34, 0.50, 0.22]),
-        (0.66, [0.42, 0.44, 0.27]),
-        (0.84, [0.47, 0.40, 0.34]),
-        (1., [0.90, 0.89, 0.87]),
-    ];
-    let i = STOPS.iter().rposition(|s| s.0 <= t).unwrap_or(0).min(5);
-    let ((t0, a), (t1, b)) = (STOPS[i], STOPS[i + 1]);
-    let k = ((t - t0) / (t1 - t0)).clamp(0., 1.);
-    std::array::from_fn(|c| a[c] + (b[c] - a[c]) * k)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replica::{document, library};
+    use crate::replica::defaults;
+    use crate::replica::field::{Field, Line, Points};
+    use crate::replica::library::{Kind, Spec};
+    use crate::replica::nodes::{patterns_sample, texture::sample_picture};
 
-    /// Every kind of node runs with its default settings, with and without inputs. Those
-    /// that only hand their input on are counted, so the documentation can say how many.
-    #[test]
-    fn every_node_gives_finite_results() {
-        let n = 32;
-        let ramp = |s: f32| {
-            let field = Field::generate(n, |x, y| 0.15 + 0.7 * ((x * s).sin() * y).abs());
-            Some(Value::Height(Arc::new(field)))
-        };
-        let (mut own, mut pass, mut none) = (0, Vec::new(), Vec::new());
-        for (i, spec) in library::specs().iter().enumerate() {
-            let settings = document::Settings::new(i);
-            let settings: Vec<_> = (settings.items.iter())
-                .filter_map(|(_, name, c)| Some((*name, c.setting()?)))
-                .collect();
-            let inputs: Vec<_> = (0..spec.inputs.len())
-                .map(|p| ramp(7. + p as f32))
-                .collect();
-            compute(spec, &settings, &vec![None; inputs.len()], n);
-            let outputs = compute(spec, &settings, &inputs, n);
-            assert_eq!(outputs.len(), spec.outputs.len(), "{}", spec.name);
-            let heights: Vec<_> = outputs.iter().flatten().filter_map(Value::height).collect();
-            for field in &heights {
-                assert_eq!(field.data.len(), n * n, "{}", spec.name);
-                assert!(field.data.iter().all(|v| v.is_finite()), "{}", spec.name);
+    /// Something to connect to an input of each type.
+    fn sample(kind: &str, name: &str, i: usize, n: usize) -> Value {
+        let points: Points = vec![
+            [0.2, 0.3, 0.4],
+            [0.7, 0.25, 0.9],
+            [0.6, 0.8, 0.6],
+            [0.25, 0.7, 0.2],
+        ];
+        match kind {
+            "texture" => sample_picture(n),
+            "cloud" => points.into(),
+            // It crosses itself, so that there is a loop to remove.
+            "path" => Line {
+                points: (0..24)
+                    .map(|k| {
+                        let t = k as f32 / 23.;
+                        let turn = t * 16.;
+                        let [x, y] = [0.15 + 0.6 * t, 0.5];
+                        [x + 0.14 * turn.cos(), y + 0.2 * turn.sin(), 0.2 + 0.5 * t]
+                    })
+                    .collect(),
+                closed: i % 2 == 1,
             }
-            let first = inputs.iter().flatten().find_map(Value::height);
-            let texture = outputs.iter().flatten().any(|v| v.height().is_none());
-            if outputs.iter().flatten().next().is_none() {
-                none.push(spec.name);
-            } else if !texture && first.is_some_and(|f| heights.iter().all(|h| h.data == f.data)) {
-                pass.push(spec.name);
-            } else {
-                own += 1;
+            .into(),
+            // A lake in the low part of the ground, not water everywhere.
+            _ if name.contains("water") || name.contains("depth") => {
+                let Value::Height(ground) = patterns_sample(n, 1) else {
+                    unreachable!()
+                };
+                let level = 0.45 + 0.05 * i as f32;
+                ground.map(|v| (level - v).max(0.)).into()
+            }
+            "kernel" => Value::Kernel(
+                Field::generate(9, |x, y| (1. - (x - 0.5).hypot(y - 0.4) * 2.).max(0.)).into(),
+            ),
+            "vector" => Value::Vector(vec![0.1, 0.5, 0.9, i as f32].into()),
+            _ => patterns_sample(n, i as u32 + 1),
+        }
+    }
+    fn settings(spec: &Spec) -> Vec<(&'static str, Setting)> {
+        spec.settings
+            .iter()
+            .map(|&(kind, name)| {
+                let value = match kind {
+                    // Something to correct, and to cover with a mask.
+                    Kind::Canvas => Setting::Canvas(Field::generate(32, |x, y| x * y).into()),
+                    Kind::Curve => Setting::Curve(vec![0.5, 0.9, 0.3, 0.6]),
+                    _ => defaults::setting(spec.name, kind, name),
+                };
+                (name, value)
+            })
+            .collect()
+    }
+    fn different(a: &[Option<Value>], b: &[Option<Value>]) -> bool {
+        let differ = |a: &[f32], b: &[f32]| {
+            a.len() != b.len() || a.iter().zip(b).any(|(a, b)| (a - b).abs() > 1e-7)
+        };
+        a.iter().zip(b).any(|(a, b)| match (a, b) {
+            (Some(Value::Height(a)), Some(Value::Height(b)))
+            | (Some(Value::Kernel(a)), Some(Value::Kernel(b))) => differ(&a.data, &b.data),
+            (Some(Value::Texture(a)), Some(Value::Texture(b))) => {
+                differ(a.data.as_flattened(), b.data.as_flattened())
+            }
+            (Some(Value::Cloud(a)), Some(Value::Cloud(b))) => {
+                differ(a.as_flattened(), b.as_flattened())
+            }
+            (Some(Value::Path(a)), Some(Value::Path(b))) => {
+                a.closed != b.closed || differ(a.points.as_flattened(), b.points.as_flattened())
+            }
+            (Some(Value::Vector(a)), Some(Value::Vector(b))) => differ(a, b),
+            (None, None) => false,
+            _ => true,
+        })
+    }
+    fn finite(value: &Value) -> bool {
+        let all = |v: &[f32]| v.iter().all(|v| v.is_finite());
+        match value {
+            Value::Height(f) | Value::Kernel(f) => all(&f.data),
+            Value::Texture(t) => all(t.data.as_flattened()),
+            Value::Cloud(p) => all(p.as_flattened()),
+            Value::Path(p) => all(p.points.as_flattened()),
+            Value::Vector(v) => all(v),
+        }
+    }
+    /// Other values to try a setting with.
+    fn others(spec: &Spec, kind: Kind, name: &str, now: &Setting) -> Vec<Setting> {
+        match now {
+            Setting::Number(v) => {
+                let (_, range, _) = defaults::number(spec.name, kind, name);
+                let (a, b) = (*range.start(), *range.end());
+                [0., 0.02, 0.15, 0.4, 0.7, 1.]
+                    .map(|t| a + (b - a) * t)
+                    .into_iter()
+                    .map(|v| if kind == Kind::Integer { v.round() } else { v })
+                    .filter(|other| other != v)
+                    .map(Setting::Number)
+                    .collect()
+            }
+            Setting::Flag(v) => vec![Setting::Flag(!v)],
+            Setting::Choice(v) => (0..nodes::options(spec.name, name).len())
+                .filter(|other| other != v)
+                .map(Setting::Choice)
+                .collect(),
+            Setting::Range(..) => vec![Setting::Range(0.3, 0.6), Setting::Range(0.1, 0.9)],
+            Setting::Place(_) => vec![Setting::Place([0.3, 0.65])],
+            Setting::Points(_) => vec![Setting::Points(vec![[0.1, 0.2, 1.], [0.9, 0.7, 1.]])],
+            Setting::Color(_) => vec![Setting::Color([0.1, 0.8, 0.3, 1.])],
+            Setting::Gradient(_) => vec![Setting::Gradient(vec![(0., [0.; 4]), (1., [1.; 4])])],
+            Setting::Curve(_) => vec![Setting::Curve(vec![0.2, 0.9, 0.1])],
+            Setting::Canvas(_) => vec![Setting::Canvas(Field::generate(8, |x, y| x * y).into())],
+            Setting::Text(_) => Vec::new(),
+        }
+    }
+
+    /// Every node gives something of its own on every output, with finite numbers, and
+    /// each of its settings changes the result.
+    #[test]
+    fn every_kind_is_described() {
+        for spec in specs() {
+            assert!(
+                !super::super::library::about(spec.name).is_empty(),
+                "{}",
+                spec.name
+            );
+        }
+    }
+
+    #[test]
+    fn every_node_computes_and_every_setting_counts() {
+        let threads = std::thread::available_parallelism().map_or(4, usize::from);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let faults = std::sync::Mutex::new(Vec::new());
+        let n = 48;
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(spec) = specs().get(i) else { break };
+                        if let Err(e) = catch_unwind(|| check(spec, n)) {
+                            let text = e.downcast_ref::<String>().cloned();
+                            faults.lock().unwrap().push(vec![format!(
+                                "{}: {}",
+                                spec.name,
+                                text.unwrap_or_default()
+                            )]);
+                        } else {
+                            faults.lock().unwrap().push(check(spec, n));
+                        }
+                    }
+                });
+            }
+        });
+        let faults = faults.into_inner().unwrap().concat();
+        assert!(faults.is_empty(), "\n{}", faults.join("\n"));
+    }
+
+    fn check(spec: &Spec, n: usize) -> Vec<String> {
+        let mut faults = Vec::new();
+        // Files, and nodes that only show their inputs, are tested by themselves.
+        let files = spec.settings.iter().any(|s| s.1 == "File");
+        if files || spec.outputs.is_empty() {
+            return faults;
+        }
+        let settings = settings(spec);
+        let ports = spec.inputs.len().max(usize::from(spec.name == "Receive"));
+        let inputs: Vec<_> = (0..ports)
+            .map(|i| {
+                let (kind, name) = spec.inputs.get(i).copied().unwrap_or(("heightmap", ""));
+                Some(sample(kind, name, i, n))
+            })
+            .collect();
+        // Nothing connected must not break anything.
+        nodes::compute(&Node::new(spec, &settings, &vec![None; ports], n));
+        let node = Node::new(spec, &settings, &inputs, n);
+        let outputs = nodes::compute(&node);
+        for ((kind, name), value) in spec.outputs.iter().zip(&outputs) {
+            match value {
+                None => faults.push(format!("{}: no {name}", spec.name)),
+                Some(v) if !finite(v) => faults.push(format!("{}: broken {name}", spec.name)),
+                Some(v) => {
+                    let fits = matches!(
+                        (*kind, v),
+                        ("heightmap", Value::Height(_))
+                            | ("texture", Value::Texture(_))
+                            | ("cloud", Value::Cloud(_))
+                            | ("path", Value::Path(_))
+                            | ("kernel", Value::Kernel(_))
+                            | ("vector", Value::Vector(_))
+                    );
+                    if !fits {
+                        faults.push(format!("{}: {name} is no {kind}", spec.name));
+                    }
+                    if let Value::Height(f) = v
+                        && f.data.len() != n * n
+                    {
+                        faults.push(format!("{}: {name} has a wrong size", spec.name));
+                    }
+                }
             }
         }
-        println!(
-            "own {own}, pass on {} {pass:?}, nothing {} {none:?}",
-            pass.len(),
-            none.len()
-        );
-        assert!(own >= 130, "{own}");
+        // What a setting needs around it to matter: all switches on, or as they are, with
+        // or without inputs that take its place.
+        let on = |to: bool| -> Vec<_> {
+            settings
+                .iter()
+                .map(|(name, v)| match v {
+                    Setting::Flag(_) => (*name, Setting::Flag(to)),
+                    _ => (*name, v.clone()),
+                })
+                .collect()
+        };
+        let bare: Vec<_> = inputs
+            .iter()
+            .zip(&spec.inputs)
+            .enumerate()
+            .map(|(i, (v, port))| {
+                let first = i == 0
+                    && !matches!(port.1, "dx" | "dr" | "envelope")
+                    && !port.1.contains("depth");
+                let needed = first
+                    || [
+                        "input",
+                        "elevation",
+                        "path",
+                        "cloud",
+                        "water",
+                        "source",
+                        "target",
+                    ]
+                    .iter()
+                    .any(|word| port.1.contains(word))
+                        && !port.1.ends_with("depth_in")
+                    || port.1 == "b"
+                    || port.1.contains("feature")
+                    || port.1.contains("texture")
+                    || port.1 == "water_depth_in" && spec.category.ends_with("Water");
+                if needed { v.clone() } else { None }
+            })
+            .collect();
+        let mut cases = vec![(settings.clone(), inputs.clone())];
+        for around in [on(true), on(false), settings.clone()] {
+            for inputs in [&inputs, &bare] {
+                cases.push((around.clone(), inputs.clone()));
+            }
+        }
+        // Numbers away from values that switch something off, and each input missing.
+        for k in 0..10 {
+            let mut around = on(k % 2 == 0);
+            for (i, (_, value)) in around.iter_mut().enumerate() {
+                let (kind, name) = spec.settings[i];
+                if let Setting::Number(v) = value {
+                    let (_, range, _) = defaults::number(spec.name, kind, name);
+                    let t = [0.3, 0.02, 0.55, 0.2, 0.7][(i + k) % 5];
+                    *v = range.start() + (range.end() - range.start()) * t;
+                    if kind == Kind::Integer {
+                        *v = v.round();
+                    }
+                }
+            }
+            cases.push((around.clone(), inputs.clone()));
+            cases.push((around, bare.clone()));
+        }
+        for i in 0..inputs.len() {
+            let mut without = inputs.clone();
+            without[i] = None;
+            cases.push((settings.clone(), without));
+        }
+        // Modes that other settings depend on.
+        for (i, (_, value)) in settings.iter().enumerate() {
+            if let Setting::Choice(_) = value {
+                let (kind, name) = spec.settings[i];
+                for other in others(spec, kind, name, value) {
+                    let mut around = on(true);
+                    around[i].1 = other;
+                    cases.push((around, bare.clone()));
+                }
+            }
+        }
+        for (i, &(kind, name)) in spec.settings.iter().enumerate() {
+            let idle = match (spec.name, name) {
+                // A tag only connects nodes.
+                _ if kind == Kind::Text => true,
+                // Where it runs, not what it does.
+                ("Median3x3", "GPU") => true,
+                // Yes and no stay what they are.
+                ("SelectGt" | "SelectInterval" | "IslandLandMask", "Gain" | "Gamma") => true,
+                // The sample is never outside of the range.
+                ("ColorizeGradient", "clamp_alpha") => true,
+                _ => false,
+            };
+            if idle {
+                continue;
+            }
+            let counts = cases.iter().any(|(around, inputs)| {
+                let run = |around: &[(&'static str, Setting)]| {
+                    nodes::compute(&Node::new(spec, around, inputs, n))
+                };
+                let before = run(around);
+                others(spec, kind, name, &around[i].1).into_iter().any(|v| {
+                    let mut around = around.clone();
+                    around[i].1 = v;
+                    different(&before, &run(&around))
+                })
+            });
+            if !counts {
+                faults.push(format!("{}: {name} changes nothing", spec.name));
+            }
+        }
+        faults
+    }
+
+    /// Writes the picture of every node, 16 in a row, to the file `ASTRA_SHEET` names.
+    #[test]
+    #[ignore = "makes a picture to look at"]
+    fn sheet() {
+        let path = std::env::var("ASTRA_SHEET").expect("a file name");
+        let (n, side, columns) = (256, 128, 16);
+        let rows = specs().len().div_ceil(columns);
+        let mut image = vec![20u8; side * columns * side * rows * 3];
+        for (i, spec) in specs().iter().enumerate() {
+            let settings = settings(spec);
+            let inputs: Vec<_> = (spec.inputs.iter().enumerate())
+                .map(|(i, p)| {
+                    let main = i == 0 || !matches!(p.0, "heightmap");
+                    let odd = matches!(p.1, "dx" | "dy" | "dr" | "envelope" | "mask" | "noise");
+                    let needed = main && !odd || p.1.contains("elevation") || p.1 == "input 2";
+                    needed.then(|| sample(p.0, p.1, i, n))
+                })
+                .collect();
+            let out = nodes::compute(&Node::new(spec, &settings, &inputs, n));
+            let Some(value) = out.iter().flatten().next() else {
+                continue;
+            };
+            let picture = texture::picture_of(value, side);
+            for (k, c) in picture.data.iter().enumerate() {
+                let x = i % columns * side + k % side;
+                let y = i / columns * side + k / side;
+                let at = (y * side * columns + x) * 3;
+                if k % side > 0 && k / side > 0 {
+                    for (to, v) in image[at..at + 3].iter_mut().zip(c) {
+                        *to = (v.clamp(0., 1.) * 255.) as u8;
+                    }
+                }
+            }
+        }
+        let file = std::fs::File::create(path).unwrap();
+        let mut png = png::Encoder::new(file, (side * columns) as u32, (side * rows) as u32);
+        png.set_color(png::ColorType::Rgb);
+        let mut writer = png.write_header().unwrap();
+        writer.write_image_data(&image).unwrap();
+    }
+
+    /// What export nodes write can be read back.
+    #[test]
+    fn files_survive_the_way_out_and_back() {
+        let folder = std::env::temp_dir().join(format!("astra-files-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let n = 32;
+        let spec = |name: &str| {
+            specs()
+                .iter()
+                .find(|s| s.name == name)
+                .expect("a known node")
+        };
+        let with = |spec: &Spec, file: &std::path::Path, more: &[(&str, Setting)]| {
+            let mut all = settings(spec);
+            for (name, value) in &mut all {
+                if *name == "File" {
+                    *value = Setting::Text(file.display().to_string());
+                }
+                if let Some((_, v)) = more.iter().find(|m| m.0 == *name) {
+                    *value = v.clone();
+                }
+            }
+            all
+        };
+        for (out, back, end) in [
+            ("ExportHeightmap", "ImportHeightmap", "png"),
+            ("ExportTexture", "ImportTexture", "png"),
+            ("ExportCloud", "CloudFromCsv", "csv"),
+            ("ExportPath", "PathFromCsv", "csv"),
+        ] {
+            let (out, back) = (spec(out), spec(back));
+            let value = match sample(out.inputs[0].0, "", 0, n) {
+                Value::Height(f) => Arc::unwrap_or_clone(f).normalized().into(),
+                other => other,
+            };
+            let prefix = ("Add Project Name as Prefix", Setting::Flag(true));
+            let all = with(out, &folder.join(out.name), &[prefix]);
+            let inputs = [Some(value.clone())];
+            let path = files::export(&Node::new(out, &all, &inputs, n), "dunes").unwrap();
+            let expected = folder.join(format!("dunes_{}.{end}", out.name));
+            assert_eq!(path, expected);
+            let all = with(back, &path, &[]);
+            let read = nodes::compute(&Node::new(back, &all, &[], n));
+            let close = |a: &[f32], b: &[f32]| {
+                assert_eq!(a.len(), b.len());
+                assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.006), "{end}");
+            };
+            match (&value, read[0].as_ref().unwrap()) {
+                (Value::Height(a), Value::Height(b)) => close(&a.data, &b.data),
+                (Value::Texture(a), Value::Texture(b)) => {
+                    close(a.data.as_flattened(), b.data.as_flattened());
+                }
+                (Value::Cloud(a), Value::Cloud(b)) => close(a.as_flattened(), b.as_flattened()),
+                (Value::Path(a), Value::Path(b)) => {
+                    close(a.points.as_flattened(), b.points.as_flattened());
+                }
+                _ => panic!("another type came back"),
+            }
+        }
+        for (name, choices) in [
+            ("ExportAsset", 3),
+            ("ExportTiled", 1),
+            ("ExportNormalMap", 1),
+            ("ExportHeightmap", 3),
+            ("ExportCloudToPly", 1),
+            ("ExportPointsToPly", 1),
+        ] {
+            let spec = spec(name);
+            let inputs: Vec<_> = (spec.inputs.iter().enumerate())
+                .map(|(i, p)| Some(sample(p.0, "", i, n)))
+                .collect();
+            for format in 0..choices {
+                let more = [
+                    ("Export Format", Setting::Choice(format)),
+                    ("File Format", Setting::Choice(format)),
+                    ("Mesh Type", Setting::Choice(format % 2)),
+                ];
+                let all = with(spec, &folder.join(format!("{name}{format}")), &more);
+                let path = files::export(&Node::new(spec, &all, &inputs, n), "p").unwrap();
+                assert!(std::fs::metadata(path).unwrap().len() > 60, "{name}");
+            }
+            let all = settings(spec);
+            let node = Node::new(spec, &all, &inputs, n);
+            assert!(files::export(&node, "p").is_err(), "no file chosen");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }
