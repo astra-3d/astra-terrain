@@ -159,14 +159,214 @@ impl Nearby {
         })
     }
 }
-/// Three fields at once, computed from the place and the number of a cell.
-fn three(n: usize, f: impl Fn(f32, f32, usize) -> [f32; 3] + Sync) -> [Field; 3] {
+/// Several fields at once, computed from the place and the number of a cell.
+fn fields<const K: usize>(n: usize, f: impl Fn(f32, f32, usize) -> [f32; K] + Sync) -> [Field; K] {
+    const { assert!(K <= 4) }
     let last = (n - 1) as f32;
-    let all = parallel(n, |i, j| f(i as f32 / last, j as f32 / last, j * n + i));
+    let all = parallel(n, |i, j| {
+        let made = f(i as f32 / last, j as f32 / last, j * n + i);
+        std::array::from_fn::<f32, 4, _>(|k| made.get(k).copied().unwrap_or(0.))
+    });
     std::array::from_fn(|k| Field {
         n,
         data: all.iter().map(|v| v[k]).collect(),
     })
+}
+
+/// A lake that a river flows through.
+struct Lake {
+    /// The middle of the river in it.
+    spine: Vec<[f32; 2]>,
+    /// Where the river leaves it.
+    outlet: usize,
+    /// The cells it may cover and those around them, whose ground holds its water.
+    cells: Vec<usize>,
+    /// How far from the spine it reaches where the ground is level.
+    reach: f32,
+    level: f32,
+    depth: f32,
+}
+impl Lake {
+    /// Shores wander by this share of the reach, to both sides.
+    const WANDER: f32 = 0.35;
+    /// How much a slope pushes the shore back.
+    const STEEP: f32 = 0.45;
+    fn far(spine: &[[f32; 2]], x: f32, y: f32) -> f32 {
+        let piece = |a, b| Piece {
+            a,
+            b,
+            level: [0.; 2],
+            half: [0.; 2],
+            depth: [0.; 2],
+            reach: 0.,
+        };
+        (spine.windows(2))
+            .map(|w| piece(w[0], w[1]).near(x, y).far)
+            .fold(f32::MAX, f32::min)
+    }
+    /// Below 1 in the water, 1 at the shore and more away from it. High ground pushes the
+    /// shore back, so a lake takes the shape of its valley.
+    fn shore(&self, x: f32, y: f32, ground: f32, waves: &Fractal) -> f32 {
+        let far = Self::far(&self.spine, x, y) / self.reach;
+        if far > 3. {
+            return far;
+        }
+        let wander = 1. + (waves.sample(x, y) - 0.5) * 2. * Self::WANDER;
+        far * wander.max(1. - Self::WANDER)
+            + (ground - self.level).max(0.) / self.reach * Self::STEEP
+    }
+}
+/// What lakes need to know of the rivers, by cell.
+struct Course<'a> {
+    kept: &'a [bool],
+    wet: &'a [bool],
+    down: &'a [usize],
+    /// From the highest cell to the lowest.
+    order: &'a [usize],
+    area: &'a [f32],
+    ground: &'a Field,
+    web: &'a Web,
+}
+impl Course<'_> {
+    /// The largest river that flows into this one here.
+    fn up(&self, k: usize) -> Option<usize> {
+        neighbours(GRID, k)
+            .filter(|&m| self.kept[m] && self.down[m] == k && m != k)
+            .max_by(|&a, &b| self.area[a].total_cmp(&self.area[b]))
+    }
+    /// The lake around a cell of a river, if there is room for it.
+    /// With it comes how much of the largest it could be fits between the slopes.
+    fn lake(&self, k: usize, reach: f32, level: &[f32]) -> Option<(Lake, f32)> {
+        let walk = |next: &dyn Fn(usize) -> Option<usize>| {
+            let (mut cells, mut long, mut at) = (Vec::new(), 0., k);
+            while long < 0.9 * reach
+                && let Some(to) = next(at)
+            {
+                long += between(self.web.at(at), self.web.at(to));
+                cells.push(to);
+                at = to;
+            }
+            (long >= 0.9 * reach).then_some(cells)
+        };
+        let mut cells = walk(&|k| self.up(k))?;
+        cells.reverse();
+        cells.push(k);
+        cells.extend(walk(&|k| Some(self.down[k]).filter(|&d| d != k))?);
+        let outlet = *cells.last().expect("at least the middle");
+        let spine: Vec<_> = cells.iter().map(|&k| self.web.at(k)).collect();
+        let around = reach * (1. / (1. - Lake::WANDER) + 0.2) + CELL;
+        let [low, high] = [f32::min, f32::max]
+            .map(|pick| [0, 1].map(|i| spine.iter().map(|p| p[i]).reduce(pick).unwrap_or(0.5)));
+        // The edge of the map holds no water.
+        if low.iter().any(|v| v - around < 0.) || high.iter().any(|v| v + around > 1.) {
+            return None;
+        }
+        let (first, last) = (
+            cell(low[0] - around, low[1] - around),
+            cell(high[0] + around, high[1] + around),
+        );
+        // Every other corner is close enough to choose by.
+        let mut rough: Vec<_> = spine.iter().copied().step_by(2).collect();
+        rough.extend(spine.last());
+        let mut covered = Vec::new();
+        for j in first / GRID..=last / GRID {
+            for i in first % GRID..=last % GRID {
+                let [x, y] = place(j * GRID + i);
+                let far = Lake::far(&rough, x, y);
+                if far < around {
+                    if self.wet[j * GRID + i] {
+                        return None;
+                    }
+                    covered.push((j * GRID + i, far));
+                }
+            }
+        }
+        cells.extend(covered.iter().map(|c| c.0));
+        // As low as the lowest place around it, so that nothing has to be raised.
+        let lowest = (cells.iter())
+            .map(|&k| match self.kept[k] {
+                true => self.ground.data[k].min(level[k]),
+                false => self.ground.data[k],
+            })
+            .fold(f32::MAX, f32::min);
+        let inside =
+            |&&(k, far): &&(usize, f32)| far + (self.ground.data[k] - lowest) * Lake::STEEP < reach;
+        let inside = covered.iter().filter(inside).count() as f32;
+        let room = inside * CELL * CELL / (6.7 * reach * reach);
+        let lake = Lake {
+            spine,
+            outlet,
+            cells,
+            reach,
+            level: lowest,
+            depth: 0.,
+        };
+        Some((lake, room))
+    }
+    /// Lakes where the valleys have the most room for them.
+    fn lakes(&self, count: usize, size: f32, seed: u32, level: &mut [f32]) -> Vec<Lake> {
+        let mut lakes: Vec<Lake> = Vec::new();
+        if count == 0 {
+            return lakes;
+        }
+        let taste = Fractal::new(11., 2, seed.wrapping_add(93));
+        let most = (0..GRID * GRID)
+            .filter(|&k| self.kept[k])
+            .map(|k| self.area[k])
+            .fold(1e-6, f32::max);
+        // The next cell of a river has nearly the same lake.
+        let mut steps = vec![0u32; GRID * GRID];
+        for &k in self.order.iter().rev().filter(|&&k| self.kept[k]) {
+            steps[k] = steps[self.down[k]] + 1;
+        }
+        let mut found: Vec<(f32, Lake)> = (0..GRID * GRID)
+            .filter(|&k| self.kept[k] && steps[k].is_multiple_of(3))
+            .filter_map(|k| {
+                let [x, y] = place(k);
+                let vary = taste.sample(x, y).clamp(0., 1.);
+                // A brook feeds a pond at most.
+                let river = (self.area[k] / most).powf(0.3);
+                // Where a valley is too narrow or the sea too near, a smaller one may fit.
+                [1., 0.75, 0.55, 0.4].into_iter().find_map(|part| {
+                    let reach = part * size * (0.6 + 0.6 * vary);
+                    let (lake, room) = self.lake(k, reach, level)?;
+                    let covers = room * (lake.reach / size).powi(2);
+                    (room > 0.3).then_some((-covers - 0.3 * river, lake))
+                })
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, lake) in found {
+            let apart = |other: &Lake| {
+                let [a, b] = [&lake, other].map(|l| l.spine[l.spine.len() / 2]);
+                between(a, b) > 3.5 * (lake.reach + other.reach)
+            };
+            if lakes.len() < count && lakes.iter().all(apart) {
+                lakes.push(lake);
+            }
+        }
+        // A lake lowers the rivers below it, which may lead to another lake.
+        for _ in 0..=lakes.len() {
+            for lake in &mut lakes {
+                let rivers = || lake.cells.iter().filter(|&&k| self.kept[k]);
+                lake.level = rivers().map(|&k| level[k]).fold(lake.level, f32::min);
+                for &k in rivers() {
+                    level[k] = lake.level;
+                }
+            }
+            self.descend(level);
+        }
+        lakes
+    }
+    /// Water never rises on its way.
+    fn descend(&self, level: &mut [f32]) {
+        for &k in self.order {
+            let to = self.down[k];
+            if self.kept[k] && !self.wet[to] {
+                level[to] = level[to].min(level[k]);
+            }
+        }
+    }
 }
 
 fn rivers(node: &Node<'_>) -> Option<Out> {
@@ -228,14 +428,6 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
     for &k in order.iter().rev() {
         kept[k] |= river(k) && !wet[down[k]] && kept[down[k]];
     }
-    // Water never rises on its way, and enters a lake at its surface.
-    let mut level = ground.data.clone();
-    for &k in order.iter().filter(|&&k| kept[k] && !wet[down[k]]) {
-        level[down[k]] = level[down[k]].min(level[k]);
-    }
-    for &k in order.iter().rev().filter(|&&k| kept[k]) {
-        level[k] = level[k].max(level[down[k]]);
-    }
     let edges: BTreeSet<_> = (0..GRID * GRID)
         .filter(|&k| kept[k] && down[k] != k)
         .map(|k| (k, down[k]))
@@ -249,6 +441,23 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
         let [x, y] = *at;
         let bend = |f: &Fractal| (f.sample(x, y) - 0.5) * 0.06 * meander;
         *at = [x + bend(&east), y + bend(&south)];
+    }
+    let course = Course {
+        kept: &kept,
+        wet: &wet,
+        down: &down,
+        order: &order,
+        area: &area,
+        ground: &ground,
+        web: &web,
+    };
+    let mut level = ground.data.clone();
+    course.descend(&mut level);
+    let (many, large) = (node.i("Lake Count"), node.f("Lake Size"));
+    let mut lakes = course.lakes(many, large, seed, &mut level);
+    // It enters what was there before at its surface.
+    for &k in order.iter().rev().filter(|&&k| kept[k]) {
+        level[k] = level[k].max(level[down[k]]);
     }
     let most = mouths.first().map_or(1., |&k| area[k]).max(1e-6);
     // From nothing at a spring to the full size at the largest mouth.
@@ -270,19 +479,47 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
         })
         .collect();
     let near = Nearby::new(pieces);
-    let [out, depth, mask] = three(h.n, |x, y, k| {
+    for lake in &mut lakes {
+        // Its surface is that of the river that leaves it.
+        lake.level -= 0.25 * deep * size(lake.outlet).powf(0.35);
+        lake.depth = 1.5 * deep * (lake.reach / large.max(1e-6)).min(1.);
+    }
+    let shores = Fractal::new(0.8 / large.max(1e-3), 3, seed.wrapping_add(124));
+    let [out, depth, mask, lake_mask] = fields(h.n, |x, y, k| {
         let was = h.data[k];
         let (mut bed, mut top, mut mask) = (was, f32::MIN, 0f32);
         let mut deepest = 0f32;
+        let mut channel = false;
+        let mut lowest = f32::MAX;
         for p in near.at(x, y) {
             let (l, d) = (p.level, p.far / p.half);
             if d < 1. {
-                bed = bed.min(l - p.depth * (1. - d * d));
-                top = top.max(l - 0.25 * p.depth);
+                channel = true;
+                let floor = l - p.depth * (1. - d * d);
+                // Beside a brook, the surface is that of the river that is deeper there.
+                if floor < lowest {
+                    (lowest, top) = (floor, l - 0.25 * p.depth);
+                }
+                bed = bed.min(floor);
                 deepest = deepest.max(p.depth);
                 mask = mask.max(1. - ramp(0.75, 1., d));
             } else if valley > 0. && d < 1. + valley {
                 bed = bed.min(l + (was - l).max(0.) * smooth((d - 1.) / valley));
+            }
+        }
+        let mut lake_mask = 0f32;
+        for lake in &lakes {
+            let e = lake.shore(x, y, ground.at(x, y), &shores);
+            let wide = 0.3 + 0.2 * valley;
+            if e < 1. {
+                bed = bed.min(lake.level - lake.depth * (1. - e * e));
+                top = lake.level;
+                deepest = deepest.max(lake.level - bed);
+                lake_mask = lake_mask.max(1. - ramp(0.95, 1., e));
+            } else if e < 1. + wide && !channel {
+                let rise = (was - lake.level).max(0.) * smooth((e - 1.) / wide);
+                // The valley of the river that leaves it does not open its shore.
+                bed = bed.min(lake.level + rise).max(was.min(lake.level));
             }
         }
         // Where the ground falls away beside a river, its water does not fill the valley.
@@ -290,7 +527,7 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
         if let Some(w) = water.as_ref().map(|w| w.data[k]).filter(|&w| w > 0.) {
             depth = depth.max(was + w - bed);
         }
-        [bed, depth, mask]
+        [bed, depth, mask, lake_mask]
     });
     // The largest one, from its spring. Without rivers it is empty.
     let mut stem: Vec<usize> = Vec::new();
@@ -298,10 +535,7 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
         stem.extend([down[mouth], mouth]);
         stem.dedup();
         let mut k = mouth;
-        while let Some(up) = neighbours(GRID, k)
-            .filter(|&m| kept[m] && down[m] == k && m != k)
-            .max_by(|&a, &b| area[a].total_cmp(&area[b]))
-        {
+        while let Some(up) = course.up(k) {
             stem.push(up);
             k = up;
         }
@@ -320,6 +554,7 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
         ("elevation", out.into()),
         ("water_depth", depth.into()),
         ("river_mask", mask.into()),
+        ("lake_mask", lake_mask.into()),
         ("path", path.into()),
     ])
 }
@@ -417,7 +652,7 @@ fn flatten(node: &Node<'_>) -> Option<Out> {
         })
         .collect();
     let ragged = Fractal::new(14., 4, node.seed());
-    let [out, mask, _] = three(h.n, |x, y, k| {
+    let [out, mask, _] = fields(h.n, |x, y, k| {
         let was = h.data[k];
         if water(x, y) > DRY {
             return [was, 0., 0.];
@@ -667,7 +902,7 @@ fn roads(node: &Node<'_>) -> Option<Out> {
         })
         .collect();
     let near = Nearby::new(pieces);
-    let [out, mask, bridges] = three(h.n, |x, y, k| {
+    let [out, mask, bridges] = fields(h.n, |x, y, k| {
         let was = h.data[k];
         let (mut most, mut sum, mut total, mut on) = (0f32, 0., 0., 0f32);
         for p in near.at(x, y) {
@@ -781,6 +1016,49 @@ mod tests {
                 .count()
                 > 60
         );
+    }
+
+    /// A lake has one surface, ground around it that holds it, and lies on the river.
+    #[test]
+    fn a_river_flows_through_a_lake() {
+        let plain = |x: f32, y: f32| 0.5 - 0.15 * x + 1.2 * (y - 0.5).powi(2);
+        let ground = Field::generate(N, plain);
+        let inputs = [("elevation", ground.clone().into())];
+        let set = [("Lake Count", 1.), ("Lake Size", 0.06), ("River Count", 1.)];
+        let out = run("RiverNetwork", &inputs, &set);
+        let [bed, depth, lake] = ["elevation", "water_depth", "lake_mask"].map(|n| field(&out, n));
+        let inside: Vec<usize> = (0..N * N).filter(|&k| lake.data[k] >= 1.).collect();
+        assert!(inside.len() > 60, "{}", inside.len());
+        let surface = |k: usize| bed.data[k] + depth.data[k];
+        let level = surface(inside[0]);
+        assert!(inside.iter().all(|&k| (surface(k) - level).abs() < 1e-4));
+        assert!(bed.data.iter().zip(&ground.data).all(|(a, b)| a <= b));
+        // Dry ground beside it is not below its water.
+        for &k in &inside {
+            for m in neighbours(N, k).filter(|&m| depth.data[m] <= 0.) {
+                assert!(bed.data[m] >= level - 1e-4);
+            }
+        }
+        // The river comes in from above and goes on below.
+        let river = line(&out);
+        let at = |p: &[f32; 3]| bed.at(p[0], p[1]) + depth.at(p[0], p[1]);
+        let hits: Vec<usize> = (0..river.points.len())
+            .filter(|&i| lake.at(river.points[i][0], river.points[i][1]) > 0.9)
+            .collect();
+        let (first, last) = (hits[0], hits[hits.len() - 1]);
+        assert!(at(&river.points[first - 3]) > level - 1e-3);
+        // Between samples the bank would count too, so only those in the river do.
+        let channel = field(&out, "river_mask");
+        let below: Vec<f32> = (river.points[last..].iter())
+            .map(|p| [p[0], p[1]].map(|v| (v * (N - 1) as f32).round() as usize))
+            .filter(|&[i, j]| i < N && channel.data[j * N + i] > 0.9)
+            .map(|[i, j]| surface(j * N + i))
+            .collect();
+        assert!(below.len() > 15, "{}", below.len());
+        assert!(below.iter().all(|&v| v < level + 1e-3), "{below:?} {level}");
+        // Without lakes there is none.
+        let none = run("RiverNetwork", &inputs, &[("Lake Count", 0.)]);
+        assert!(field(&none, "lake_mask").data.iter().all(|&v| v == 0.));
     }
 
     #[test]

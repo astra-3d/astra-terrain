@@ -659,7 +659,7 @@ const ISLAND: Example = Example {
 };
 const WORLD: Example = Example {
     name: "Open world",
-    about: "A painted continent with rivers, towns, roads, biomes and a forest.",
+    about: "A painted continent with rivers, lakes, towns, roads, biomes and a forest.",
     keys: ["WorldSketch", "RoadNetwork"],
     nodes: &[
         ("WorldSketch", 16., 64.),
@@ -729,6 +729,8 @@ const WORLD: Example = Example {
         (2, "Spatial Frequency", 8.0),
         (3, "Spatial Frequency", 5.0),
         (8, "Elevation", 0.15),
+        (9, "Lake Count", 4.0),
+        (9, "Lake Size", 0.045),
         (14, "Rock Slope", 4.2),
         (17, "Biome", 4.0),
     ],

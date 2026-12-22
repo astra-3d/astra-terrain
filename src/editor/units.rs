@@ -184,6 +184,7 @@ mod tests {
             ("RegionMask", "Edge Softness"),
             ("RiverNetwork", "River Width"),
             ("RiverNetwork", "River Depth"),
+            ("RiverNetwork", "Lake Size"),
             ("PlaceSites", "Minimum Distance"),
             ("PlaceSites", "Steepest Slope"),
             ("PlaceSites", "Edge Margin"),
