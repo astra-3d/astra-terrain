@@ -22,6 +22,9 @@ impl Default for World {
 /// What the fields in the toolbar allow.
 pub const SIZES: RangeInclusive<f64> = 0.1..=64.;
 pub const HEIGHTS: RangeInclusive<f64> = 10.0..=9000.;
+/// Fields count these steps from the smallest value, so round numbers have to be among them.
+pub const SIZE_STEP: f64 = 0.1;
+pub const HEIGHT_STEP: f64 = 10.;
 
 impl World {
     /// A world in which slopes keep their angle.
@@ -201,6 +204,20 @@ mod tests {
             [0., 3.91, 80., 1234., 16_000.].map(length),
             ["0 m", "3.9 m", "80 m", "1.2 km", "16 km"]
         );
+    }
+
+    #[test]
+    fn round_numbers_can_be_typed() {
+        let on_step = |v: f64, range: RangeInclusive<f64>, step: f64| {
+            let steps = (v - range.start()) / step;
+            (steps - steps.round()).abs() < 1e-6
+        };
+        for size in [0.5, 1., 4., 8., 16., 64.] {
+            assert!(on_step(size, SIZES, SIZE_STEP), "{size} km");
+        }
+        for height in [100., 900., 1600., 9000.] {
+            assert!(on_step(height, HEIGHTS, HEIGHT_STEP), "{height} m");
+        }
     }
 
     /// Held slopes keep their angle in a larger world, and others keep their number.

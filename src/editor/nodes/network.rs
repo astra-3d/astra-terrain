@@ -17,7 +17,8 @@ const CELL: f32 = 1. / (GRID - 1) as f32;
 const DRY: f32 = 1e-5;
 /// The most sites that roads connect.
 const SITES: usize = 64;
-const EARTH: [f32; 3] = [0.60, 0.50, 0.37];
+/// Dry and trodden earth.
+const EARTH: [[f32; 3]; 2] = [[0.53, 0.47, 0.37], [0.34, 0.29, 0.22]];
 
 pub fn compute(node: &Node<'_>) -> Option<Out> {
     match node.spec.name {
@@ -83,6 +84,42 @@ impl Web {
                     let (a, b) = (self.at(c.1[0]), self.at(c.1[1]));
                     let to = [0, 1].map(|i| c.0[i] * 0.5 + (a[i] + b[i]) * 0.25);
                     (k, to)
+                })
+                .collect();
+            for (k, to) in moved {
+                self.corners.get_mut(&k).expect("just seen").0 = to;
+            }
+        }
+    }
+}
+
+impl Web {
+    /// Bends the lines evenly, also at places that stay where they are, so that a road
+    /// passes a town in a curve and not around a corner.
+    fn bend(&mut self, times: usize, fixed: impl Fn(usize) -> bool) {
+        // The one after `k`, coming from `from`.
+        let beyond = |web: &Self, k: usize, from: usize| {
+            let next = &web.corners[&k].1;
+            (next.len() == 2).then(|| if next[0] == from { next[1] } else { next[0] })
+        };
+        for _ in 0..times {
+            let moved: Vec<_> = (self.corners.iter())
+                .filter(|(k, c)| c.1.len() == 2 && !fixed(**k))
+                .map(|(&k, c)| {
+                    let (a, b) = (c.1[0], c.1[1]);
+                    let (near, next) = (
+                        [self.at(a), self.at(b)],
+                        [beyond(self, a, k), beyond(self, b, k)],
+                    );
+                    let even = [0, 1].map(|i| (near[0][i] + near[1][i]) / 2.);
+                    let to = match next {
+                        [Some(p), Some(q)] => {
+                            let (p, q) = (self.at(p), self.at(q));
+                            [0, 1].map(|i| (4. * even[i] * 2. - p[i] - q[i]) / 6.)
+                        }
+                        _ => even,
+                    };
+                    (k, [0, 1].map(|i| c.0[i] * 0.4 + to[i] * 0.6))
                 })
                 .collect();
             for (k, to) in moved {
@@ -350,8 +387,13 @@ impl Course<'_> {
             for lake in &mut lakes {
                 let rivers = || lake.cells.iter().filter(|&&k| self.kept[k]);
                 lake.level = rivers().map(|&k| level[k]).fold(lake.level, f32::min);
+                // Those that come down the slopes around it stay on them.
                 for &k in rivers() {
-                    level[k] = lake.level;
+                    let [x, y] = self.web.at(k);
+                    let up = (self.ground.data[k] - lake.level) * Lake::STEEP;
+                    if Lake::far(&lake.spine, x, y) + up < 1.1 * lake.reach {
+                        level[k] = lake.level;
+                    }
                 }
             }
             self.descend(level);
@@ -910,7 +952,15 @@ fn roads(node: &Node<'_>) -> Option<Out> {
         }
     }
     let ends: BTreeSet<usize> = starts.iter().copied().collect();
-    web.relax(10, |k| ends.contains(&k));
+    web.relax(12, |k| ends.contains(&k));
+    // No road is drawn with a ruler: it gives way to what is too small for the map.
+    let sway = [71, 72].map(|seed| Fractal::new(34., 2, seed));
+    for (_, (at, _)) in web.corners.iter_mut().filter(|(k, _)| !ends.contains(k)) {
+        let [x, y] = *at;
+        let by = [0, 1].map(|i| (sway[i].sample(x, y) - 0.5) * 1.6 * CELL);
+        *at = [x + by[0], y + by[1]];
+    }
+    web.bend(80, |k| ends.contains(&k));
     // The way goes evenly up and down, and over water it stays above it.
     let mut level: BTreeMap<usize, f32> = (web.corners.iter())
         .map(|(&k, (at, _))| (k, ground.at(at[0], at[1])))
@@ -987,8 +1037,12 @@ fn roads(node: &Node<'_>) -> Option<Out> {
         })
         .collect();
     let near = Nearby::new(pieces);
-    let [out, mask, bridges] = fields(h.n, |x, y, k| {
+    // At least a sample wide, or a slanted edge would be a stair.
+    let soft = (0.9 / (h.n as f32 * half)).max(0.3);
+    let ragged = Fractal::new(0.35 / half.max(1e-4), 3, 73);
+    let [out, mask, bridges, worn] = fields(h.n, |x, y, k| {
         let was = h.data[k];
+        let mut nearest = f32::MAX;
         let (mut most, mut sum, mut total, mut on) = (0f32, 0., 0., 0f32);
         for p in near.at(x, y) {
             let share = 1. - smooth(((p.far - half) / shoulder).clamp(0., 1.));
@@ -997,21 +1051,34 @@ fn roads(node: &Node<'_>) -> Option<Out> {
             let weight = share / (p.far + half * 0.2).powi(2);
             sum += weight * p.level;
             total += weight;
-            on = on.max(1. - ramp(half * 0.8, half * 1.1, p.far));
+            nearest = nearest.min(p.far);
+            on = on.max(1. - ramp(1. - soft / 2., 1. + soft / 2., p.far / half));
         }
+        // The ground where people live is trodden as well.
+        for p in &places {
+            nearest = nearest.min((between(*p, [x, y]) - 2.2 * half).max(0.));
+        }
+        // Feet and wheels leave no sharp edge, and grass comes back where they are rare.
+        let edge = nearest / half + (ragged.sample(x, y) - 0.5) * 1.1;
+        let worn = 1. - ramp(0.95 - soft, 1.05 + soft, edge);
         // Water passes below bridges.
         if water.as_ref().is_some_and(|w| w.data[k] > DRY) {
-            return [was, on, on];
+            return [was, on, on, on];
         }
         let level = if total > 0. { sum / total } else { was };
-        [was + (level - was) * most, on, 0.]
+        [was + (level - was) * most, on, 0., worn]
     });
-    let paint = Picture {
-        n: h.n,
-        data: (mask.data.iter())
-            .map(|&on| [EARTH[0], EARTH[1], EARTH[2], on])
-            .collect(),
-    };
+    let (patches, grain) = (Fractal::new(60., 3, 74), Fractal::new(420., 2, 75));
+    let paint = Picture::generate(h.n, |x, y| {
+        let on = worn.at(x, y);
+        if on <= 0. {
+            return [EARTH[0][0], EARTH[0][1], EARTH[0][2], 0.];
+        }
+        let (patch, grain) = (patches.sample(x, y), grain.sample(x, y));
+        let tread = (0.5 + (patch - 0.5) * 1.6 + (grain - 0.5) * 0.9).clamp(0., 1.);
+        let [r, g, b] = [0, 1, 2].map(|i| EARTH[0][i] + (EARTH[1][i] - EARTH[0][i]) * tread);
+        [r, g, b, on * (0.98 - 0.4 * smooth((patch - 0.45) * 3.))]
+    });
     // Both ends of the deck, and the middle of its side.
     let width = node.f("Road Width") / 2.;
     let decks: Points = (spans.iter())

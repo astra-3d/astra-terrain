@@ -3,7 +3,7 @@ use super::design::{At, Face, PINS, ROOMY};
 use super::document::{Document, EXAMPLES, RESOLUTIONS};
 use super::field::Value;
 use super::parts::{Look, Paint, Pins, Press, button};
-use super::units::{HEIGHTS, SIZES, length};
+use super::units::{HEIGHT_STEP, HEIGHTS, SIZE_STEP, SIZES, length};
 use super::{Panels, add_node, file, icons, open_project, save, save_as, welcome};
 use astra::nodegraph::Edit;
 use astra::reactive::{Signal, memo, untrack};
@@ -378,12 +378,12 @@ pub fn toolbar(document: Document) -> Element {
     }
     let size = NumberField::new("World size", document.size, SIZES)
         .precision(1)
-        .step(0.5)
+        .step(SIZE_STEP)
         .unit(" km")
         .unlabelled();
     let height = NumberField::new("World height", document.peak, HEIGHTS)
         .precision(0)
-        .step(50.)
+        .step(HEIGHT_STEP)
         .unit(" m")
         .unlabelled();
     bar = bar

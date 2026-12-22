@@ -328,6 +328,8 @@ struct Revision {
     graph: Rc<Graph>,
     selected: Selection,
     values: Values,
+    /// The world, if this step changed it. All graphs share it, so other steps leave it.
+    world: Option<World>,
 }
 /// The settings of every node as text. Nodes that did not change share theirs.
 type Values = Rc<HashMap<u64, Rc<Vec<String>>>>;
@@ -335,6 +337,7 @@ type Values = Rc<HashMap<u64, Rc<Vec<String>>>>;
 #[derive(Clone, Default)]
 struct Known {
     values: Values,
+    world: Option<World>,
     /// The setting that changed last, and when.
     last: Option<((u64, usize), Instant)>,
 }
@@ -1273,6 +1276,11 @@ impl Document {
             let place = old.iter().zip(&**new).position(|(a, b)| a != b)?;
             Some((*id, place))
         });
+        // The world counts as a setting of a node that does not exist.
+        const WORLD: (u64, usize) = (u64::MAX, 0);
+        let world = untrack(|| self.world());
+        let was = known.world.filter(|&w| w != world);
+        let changed = if was.is_some() { Some(WORLD) } else { changed };
         let mut last = known.last;
         if let Some(which) = changed {
             let goes_on = known
@@ -1283,11 +1291,16 @@ impl Document {
                     graph: self.graph.get_untracked(),
                     selected: self.selection.get_untracked(),
                     values: known.values,
+                    world: was,
                 });
             }
             last = Some((which, now));
         }
-        self.known.set(Known { values, last });
+        self.known.set(Known {
+            values,
+            world: Some(world),
+            last,
+        });
     }
     fn remember(self, revision: Revision) {
         self.history.update(|h| {
@@ -1336,20 +1349,27 @@ impl Document {
             graph: self.graph.get_untracked(),
             selected: self.selection.get_untracked(),
             values: self.known.get_untracked().values,
+            world: None,
         };
         if matches!(edit, Edit::Undo | Edit::Redo) {
             let mut next = None;
+            let world = untrack(|| self.world());
+            // Going back over a change of the world needs the way forward too.
+            let swapped = |to: &Option<Revision>| Revision {
+                world: to.as_ref().and_then(|r| r.world).map(|_| world),
+                ..current.clone()
+            };
             let current_values = current.values.clone();
             self.history.update(|h| {
                 if edit == Edit::Undo {
                     next = h.past.pop_back();
                     if next.is_some() {
-                        h.future.push(current);
+                        h.future.push(swapped(&next));
                     }
                 } else {
                     next = h.future.pop();
                     if next.is_some() {
-                        h.past.push_back(current);
+                        h.past.push_back(swapped(&next));
                     }
                 }
             });
@@ -1365,11 +1385,18 @@ impl Document {
                             settings.restore(values);
                         }
                     }
+                    if let Some(world) = revision.world {
+                        self.set_world(world);
+                    }
                     self.graph.set(revision.graph);
                     self.selection.set_if_changed(revision.selected);
                 });
                 let values = self.values();
-                self.known.set(Known { values, last: None });
+                self.known.set(Known {
+                    values,
+                    world: Some(untrack(|| self.world())),
+                    last: None,
+                });
             }
             return;
         }
@@ -1749,6 +1776,36 @@ mod tests {
         let old = text.split_once('\n').unwrap().1;
         opened.read_text(old).unwrap();
         assert_eq!(opened.world(), World::default().holding(false));
+    }
+
+    /// The size of the world and the lock of slopes are steps too, and other steps leave them.
+    #[test]
+    fn the_world_undoes() {
+        let document = Document::new();
+        document.load(&WORLD);
+        let start = Instant::now();
+        let at = |ms: u64| document.note_settings(start + Duration::from_millis(ms));
+        at(0);
+        let before = document.world();
+        for i in 1..=4 {
+            document.size.set(8. + f64::from(i));
+            at(100 * i as u64);
+        }
+        let larger = document.world();
+        document.hold_slopes(false);
+        at(2000);
+        document.apply(Edit::Duplicate(Selection::from([1])));
+        document.apply(Edit::Undo);
+        assert!(!document.holds_slopes());
+        document.apply(Edit::Undo);
+        assert_eq!(document.world(), larger);
+        document.apply(Edit::Undo);
+        assert_eq!(document.world(), before);
+        assert!(!document.can_undo());
+        document.apply(Edit::Redo);
+        assert_eq!(document.world(), larger);
+        document.apply(Edit::Redo);
+        assert!(!document.holds_slopes());
     }
 
     /// A thermal erosion has the same angle in a larger world, unless told otherwise.
