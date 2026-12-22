@@ -486,7 +486,14 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
     let (east, south) = (waves(31), waves(62));
     for (at, _) in web.corners.values_mut() {
         let [x, y] = *at;
-        let bend = |f: &Fractal| (f.sample(x, y) - 0.5) * 0.06 * meander;
+        // Rivers wind on flat land. On a slope that would take them out of their valley and
+        // through the hill beside it.
+        let e = 3. * CELL;
+        let slope = (ground.at(x + e, y) - ground.at(x - e, y))
+            .hypot(ground.at(x, y + e) - ground.at(x, y - e))
+            / (2. * e);
+        let calm = 1. / (1. + (slope / 0.5).powi(2));
+        let bend = |f: &Fractal| (f.sample(x, y) - 0.5) * 0.06 * meander * calm;
         *at = [x + bend(&east), y + bend(&south)];
     }
     let course = Course {
@@ -509,7 +516,8 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
     let most = mouths.first().map_or(1., |&k| area[k]).max(1e-6);
     // From nothing at a spring to the full size at the largest mouth.
     let size = |k: usize| ((area[k] - spring) / (most - spring).max(1e-6)).clamp(0., 1.);
-    let half = |k: usize| (width / 2. * size(k).powf(0.45)).max(0.6 / h.n as f32);
+    // Narrower than the samples are apart, its bed would go up and down between them.
+    let half = |k: usize| (width / 2. * size(k).powf(0.45)).max(1.1 / h.n as f32);
     let pieces = (edges.iter())
         .map(|&(a, b)| {
             // The water it flows into is no part of the river.
@@ -1262,6 +1270,24 @@ mod tests {
         // Without lakes there is none.
         let none = run("RiverNetwork", &inputs, &[("Lake Count", 0.)]);
         assert!(field(&none, "lake_mask").data.iter().all(|&v| v == 0.));
+    }
+
+    #[test]
+    fn a_river_on_a_slope_stays_in_its_valley() {
+        // Steep valleys side by side, down a mountain.
+        let hills = Field::generate(N, |x, y| {
+            0.9 - 0.7 * y + 0.05 * (x * 10. * std::f32::consts::TAU).cos()
+        });
+        let inputs = [("elevation", hills.clone().into())];
+        let set = [("Meander", 2.), ("River Count", 8.), ("Lake Count", 0.)];
+        let out = run("RiverNetwork", &inputs, &set);
+        let (bed, mask) = (field(&out, "elevation"), field(&out, "river_mask"));
+        let wet: Vec<_> = (0..N * N).filter(|&k| mask.data[k] > 0.5).collect();
+        assert!(wet.len() > 4 * N);
+        // Bent as much as on flat land, they would cut twice as deep.
+        for k in wet {
+            assert!(hills.data[k] - bed.data[k] < 0.06, "at {k}");
+        }
     }
 
     #[test]
