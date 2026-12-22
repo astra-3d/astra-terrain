@@ -19,6 +19,10 @@ pub(super) const DRY: f32 = 1e-5;
 pub(super) const SITES: usize = 64;
 /// How far the banks of a river go down beside it where the ground is lower, in half widths.
 const BANK: f32 = 1.2;
+/// How deep a river cuts to leave a hollow. What is deeper has filled up to a plain.
+const GORGE: f32 = 0.02;
+/// How much of its shape the bottom of a hollow keeps under that plain.
+const RELIEF: f32 = 0.08;
 /// Dry and trodden earth.
 pub(super) const EARTH: [[f32; 3]; 2] = [[0.53, 0.47, 0.37], [0.34, 0.29, 0.22]];
 
@@ -331,6 +335,10 @@ impl Course<'_> {
                 false => self.ground.data[k],
             })
             .fold(f32::MAX, f32::min);
+        // Where the river falls down a cliff there is no room for a lake.
+        if self.ground.data[cells[0]].min(level[cells[0]]) - lowest > GORGE {
+            return None;
+        }
         let inside =
             |&&(k, far): &&(usize, f32)| far + (self.ground.data[k] - lowest) * Lake::STEEP < reach;
         let inside = covered.iter().filter(inside).count() as f32;
@@ -416,6 +424,36 @@ impl Course<'_> {
     }
 }
 
+/// The height of the plain in every hollow that is too deep for the river through it to cut
+/// its way out, by cell. A river that did would leave a chasm in the rim.
+fn plains(ground: &Field, wet: &[bool], kept: &[bool]) -> Vec<Option<f32>> {
+    let full = ground.filled(1e-7);
+    let hollow = full.zip(ground, |full, ground| full - ground);
+    let (group, sizes) = hollow.groups(|deep| deep > 1e-3);
+    // How high the rim is, if a river passes and there is no water yet.
+    let mut rims = vec![(f32::MAX, false, false); sizes.len()];
+    for (k, &g) in group.iter().enumerate() {
+        let rim = &mut rims[g as usize];
+        *rim = (rim.0.min(full.data[k]), rim.1 | kept[k], rim.2 | wet[k]);
+    }
+    (group.iter())
+        .map(|&g| match rims[g as usize] {
+            (rim, true, false) if g > 0 => Some(rim - GORGE),
+            _ => None,
+        })
+        .collect()
+}
+/// The ground with the plain in it. The two meet in a curve.
+fn on_plain(ground: f32, plain: Option<f32>) -> f32 {
+    let Some(plain) = plain else {
+        return ground;
+    };
+    let floor = plain - (plain - ground).max(0.) * RELIEF;
+    let edge = 0.006;
+    let part = (0.5 + 0.5 * (ground - floor) / edge).clamp(0., 1.);
+    floor + (ground - floor) * part + edge * part * (1. - part)
+}
+
 fn rivers(node: &Node<'_>) -> Option<Out> {
     let h = node.height("elevation")?;
     let water = node.height("water_depth").map(|w| w.resized(h.n));
@@ -429,7 +467,7 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
         Some(w) => h.zip(w, |h, w| h + w.max(0.)),
         None => h.clone(),
     };
-    let ground = coarse(&surface);
+    let mut ground = coarse(&surface);
     let wet = wet_cells(water.as_ref());
     // On an even slope small bumps decide where the water goes.
     let bumps = Fractal::new(24., 3, seed.wrapping_add(5));
@@ -474,6 +512,10 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
     }
     for &k in order.iter().rev() {
         kept[k] |= river(k) && !wet[down[k]] && kept[down[k]];
+    }
+    let plains = plains(&ground, &wet, &kept);
+    for (ground, &plain) in ground.data.iter_mut().zip(&plains) {
+        *ground = on_plain(*ground, plain);
     }
     let edges: BTreeSet<_> = (0..GRID * GRID)
         .filter(|&k| kept[k] && down[k] != k)
@@ -541,7 +583,7 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
     }
     let shores = Fractal::new(0.8 / large.max(1e-3), 3, seed.wrapping_add(124));
     let [out, depth, mask, lake_mask] = fields(h.n, |x, y, k| {
-        let was = h.data[k];
+        let was = on_plain(h.data[k], plains[cell(x, y)]);
         let (mut bed, mut top, mut mask) = (was, f32::MIN, 0f32);
         let mut deepest = 0f32;
         // The level and depth of the water here or closest to here, how far away it is in
@@ -1207,7 +1249,8 @@ mod tests {
 
     #[test]
     fn a_river_never_rises() {
-        let out = run("RiverNetwork", &[("elevation", valley().into())], &[]);
+        let inputs = [("elevation", valley().into())];
+        let out = run("RiverNetwork", &inputs, &[("Lake Count", 0.)]);
         let (bed, depth) = (field(&out, "elevation"), field(&out, "water_depth"));
         let line = line(&out);
         assert!(line.points.len() > 80, "{}", line.points.len());
@@ -1218,9 +1261,15 @@ mod tests {
             .collect();
         assert!(level.windows(2).all(|w| w[1] <= w[0] + 4e-3), "{level:?}");
         assert!(level[0] - level[level.len() - 1] > 0.2);
-        // It only digs, apart from its banks, and there is water in it.
+        // The hollow behind the ridge is a plain now, so the river cuts no chasm to leave it.
         let raised = |k: usize| bed.data[k] - valley().data[k];
-        assert!((0..N * N).all(|k| depth.data[k] <= 0. || raised(k) <= 0.02));
+        let cut = (0..N * N).map(|k| -raised(k)).fold(0., f32::max);
+        assert!((0.5 * GORGE..2.5 * GORGE).contains(&cut), "{cut}");
+        let filled = (0..N * N).filter(|&k| raised(k) > 0.01);
+        assert!(filled.clone().count() > 50, "{}", filled.count());
+        assert!(filled.clone().all(|k| k % N < N * 6 / 10));
+        // Without a hollow it only digs, apart from its banks. There is water in it.
+        assert!((0..N * N).all(|k| k % N < N * 6 / 10 || depth.data[k] <= 0. || raised(k) <= 0.02));
         assert!(
             line.points
                 .iter()
