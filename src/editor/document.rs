@@ -1864,6 +1864,39 @@ mod tests {
         assert_eq!(document.graph.get().nodes().len(), 5);
     }
 
+    /// Saved links name ports by their place, so new ports go to the end.
+    #[test]
+    fn ports_of_saved_projects_stay_in_place() {
+        for (name, inputs, outputs) in [
+            (
+                "RiverNetwork",
+                &["elevation", "water_depth", "moisture"][..],
+                &["elevation", "water_depth", "river_mask", "path"][..],
+            ),
+            (
+                "ExportWorld",
+                &["elevation", "splatmap", "texture", "detail mask"],
+                &[],
+            ),
+        ] {
+            let spec = &specs()[library::find(name).unwrap()];
+            assert!(
+                spec.inputs
+                    .iter()
+                    .map(|p| p.1)
+                    .take(inputs.len())
+                    .eq(inputs.iter().copied())
+            );
+            assert!(
+                spec.outputs
+                    .iter()
+                    .map(|p| p.1)
+                    .take(outputs.len())
+                    .eq(outputs.iter().copied())
+            );
+        }
+    }
+
     /// A drag is one step, another setting is the next, and steps of the graph fit between.
     #[test]
     fn settings_undo() {
