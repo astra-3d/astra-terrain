@@ -110,6 +110,7 @@ fn quantity(node: &str, kind: Kind, name: &str) -> Option<Quantity> {
         ("FloodingUniformLevel", "Elevation")
         | ("ShiftElevation", "shift")
         | ("ExportWorld", "Detail Height")
+        | ("RoadNetwork", "Bridge Clearance")
         | ("PathDig", "depth") => Quantity::Height,
         ("Thermal" | "ThermalScree" | "ValleyFill" | "ProjectTalus", "Slope")
         | ("FillTalus" | "Cone", "slope")
@@ -203,6 +204,7 @@ mod tests {
             ("RoadNetwork", "Road Width"),
             ("RoadNetwork", "Shoulder Width"),
             ("RoadNetwork", "Longest Bridge"),
+            ("RoadNetwork", "Bridge Clearance"),
         ] {
             assert!(named(node, name), "{node}: {name}");
         }

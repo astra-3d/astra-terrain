@@ -360,6 +360,50 @@ pub fn objects(
     std::fs::write(path, text).map_err(|e| said(path, &e))
 }
 
+/// Writes a line for each bridge: the middle of its deck, the turn that points the engine's
+/// forward axis along it, its length and width, and both ends. That axis is X in Unreal, Y in
+/// Blender and Z in the others.
+pub fn bridges(
+    points: &Points,
+    engine: usize,
+    world: World,
+    ground: impl Fn(f32, f32) -> f32,
+    path: &Path,
+) -> Result<(), String> {
+    let mut text = String::from("x,y,z,yaw,length,width,x1,y1,z1,x2,y2,z2\n");
+    for &[a, b, side] in points.as_chunks::<3>().0 {
+        // Detail may have raised the ground they rest on.
+        let lift = [a, b].map(|p| ground(p[0], p[1]) - p[2]);
+        let lift = f64::from(lift[0].max(lift[1]).max(0.));
+        let [a, b, side] = [a, b, side].map(|[x, y, up]| {
+            let up = (f64::from(up) + lift) * world.height;
+            placed(engine, [f64::from(x), f64::from(y)], up, world.metres())
+        });
+        let middle: [f64; 3] = std::array::from_fn(|i| (a[i] + b[i]) / 2.);
+        let way: [f64; 3] = std::array::from_fn(|i| b[i] - a[i]);
+        let far = |a: [f64; 3], b: [f64; 3]| {
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        let yaw = match engine {
+            1 => way[1].atan2(way[0]),
+            3 => (-way[0]).atan2(way[1]),
+            _ => way[0].atan2(way[2]),
+        };
+        let (long, wide) = (far(a, b), 2. * far(middle, side));
+        let _ = write!(text, "{:.3},{:.3},{:.3}", middle[0], middle[1], middle[2]);
+        let _ = write!(text, ",{:.2},{long:.3},{wide:.3}", yaw.to_degrees());
+        for v in a.into_iter().chain(b) {
+            let _ = write!(text, ",{v:.3}");
+        }
+        text.push('\n');
+    }
+    std::fs::write(path, text).map_err(|e| said(path, &e))
+}
+
 /// Points with up to three numbers each, moved into the box the settings give.
 fn points_ply(node: &Node<'_>, columns: &[Vec<f32>; 3], path: PathBuf) -> Result<PathBuf, String> {
     let count = columns.iter().map(Vec::len).min().unwrap_or(0);
@@ -611,6 +655,36 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The turn of a bridge that goes east and of one that goes north, in each engine.
+    #[test]
+    fn bridges_turn_as_their_engine_counts() {
+        let decks = vec![
+            [0.4, 0.5, 0.1],
+            [0.6, 0.5, 0.1],
+            [0.5, 0.51, 0.1],
+            [0.5, 0.6, 0.1],
+            [0.5, 0.4, 0.1],
+            [0.51, 0.5, 0.1],
+        ];
+        let folder = std::env::temp_dir().join(format!("astra-bridges-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("bridges.csv");
+        for (engine, turns) in [[90., 0.], [0., -90.], [90., 180.], [-90., 0.]]
+            .iter()
+            .enumerate()
+        {
+            bridges(&decks, engine, World::default(), |_, _| 0., &path).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (line, turn) in text.lines().skip(1).zip(turns) {
+                let yaw: f64 = line.split(',').nth(3).unwrap().parse().unwrap();
+                // Half a turn either way is the same.
+                let off = (yaw - turn).rem_euclid(360.);
+                assert!(off.min(360. - off) < 0.1, "{}: {line}", ENGINES[engine]);
+            }
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn objects_stand_where_each_engine_expects_them() {

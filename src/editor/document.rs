@@ -310,6 +310,9 @@ pub const RESOLUTIONS: [(&str, usize); 4] =
 /// The choice of a layer that shows none of its ports.
 const NOTHING: usize = usize::MAX;
 
+/// The port that carries bridges, which the viewer shows beside the points.
+const BRIDGES: &str = "bridges";
+
 /// A layer of the viewer: its name and the port types it can show.
 pub const LAYERS: [(&str, &[&str]); 6] = [
     ("color", &["texture", "heightmap"]),
@@ -659,7 +662,7 @@ const ISLAND: Example = Example {
 };
 const WORLD: Example = Example {
     name: "Open world",
-    about: "A painted continent with rivers, lakes, towns, roads, biomes and a forest.",
+    about: "A painted continent with rivers, lakes, towns, roads, bridges, biomes and a forest.",
     keys: ["WorldSketch", "RoadNetwork"],
     nodes: &[
         ("WorldSketch", 16., 64.),
@@ -723,6 +726,8 @@ const WORLD: Example = Example {
         (14, "splatmap", 19, "splatmap"),
         (15, "texture", 19, "texture"),
         (18, "cloud", 19, "objects"),
+        (12, "bridges", 16, "bridges"),
+        (12, "bridges", 19, "bridges"),
     ],
     routes: &[],
     values: &[
@@ -1105,6 +1110,8 @@ impl Document {
                 .iter()
                 .enumerate()
                 .filter(|(_, p)| LAYERS[layer].1.contains(&p.kind.as_str()))
+                // They are drawn as what they are.
+                .filter(|(_, p)| p.label != BRIDGES)
                 .map(|(i, p)| (input, i, p.label.clone()))
                 .collect::<Vec<_>>()
         };
@@ -1146,6 +1153,25 @@ impl Document {
                     side.get(port).is_some_and(Option::is_some)
                 })
             })
+        })
+    }
+    /// The bridges that go into the node in the viewer or come out of it.
+    pub fn bridges(self) -> Option<Value> {
+        if !self.visible[4].get() {
+            return None;
+        }
+        let id = self.shown.get()?;
+        let graph = self.graph.get();
+        let node = graph.node(id)?;
+        let place = |ports: &[Port]| ports.iter().position(|p| p.label == BRIDGES);
+        let (output, input) = (place(&node.outputs), place(&node.inputs));
+        self.results.with(|results| {
+            let computed = results.get(&id)?;
+            match (output, input) {
+                (Some(port), _) => computed.outputs.get(port)?.clone(),
+                (_, Some(port)) => computed.inputs.get(port)?.clone(),
+                _ => None,
+            }
         })
     }
     /// Which of the shapes of `OBJECTS` in the scatter node the points in the viewer
@@ -1874,8 +1900,26 @@ mod tests {
                 &["elevation", "water_depth", "river_mask", "path"][..],
             ),
             (
+                "RoadNetwork",
+                &["elevation", "sites", "water_depth", "mask nogo"],
+                &["elevation", "road_mask", "bridge_mask", "texture", "path"],
+            ),
+            (
+                "Preview",
+                &[
+                    "elevation",
+                    "water_depth",
+                    "scalar",
+                    "texture",
+                    "normal map",
+                    "cloud",
+                    "path",
+                ],
+                &[],
+            ),
+            (
                 "ExportWorld",
-                &["elevation", "splatmap", "texture", "detail mask"],
+                &["elevation", "splatmap", "texture", "detail mask", "objects"],
                 &[],
             ),
         ] {

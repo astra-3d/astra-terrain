@@ -350,6 +350,68 @@ fn object(
     out.clip = project(out.world);
     return out;
 }
+/// A bridge of six boxes: the deck, a parapet on each side and three piers.
+@vertex
+fn bridge(
+    @builtin(vertex_index) index: u32,
+    @location(0) start: vec3f, // places and heights of the ends of the deck
+    @location(1) end: vec3f,
+    @location(2) side: vec3f, // the middle of its side
+) -> Object {
+    var out: Object;
+    let a = vec3f(start.x * 2. - 1., start.z * u.eye.w, start.y * 2. - 1.);
+    let b = vec3f(end.x * 2. - 1., end.z * u.eye.w, end.y * 2. - 1.);
+    let middle = (a + b) * 0.5;
+    let across = vec3f(side.x * 2. - 1., middle.y, side.y * 2. - 1.) - middle;
+    let half = length(across);
+    let box = index / 36u;
+    let face = (index / 6u) % 6u;
+    var corners = array(0u, 1u, 2u, 2u, 1u, 3u);
+    let corner = corners[index % 6u];
+    // The corner from -1 to 1: one axis is that of the face, the others go around it.
+    let axis = face / 2u;
+    var c = vec3f(0.);
+    c[axis] = f32(face & 1u) * 2. - 1.;
+    c[(axis + 1u) % 3u] = f32(corner & 1u) * 2. - 1.;
+    c[(axis + 2u) % 3u] = f32(corner >> 1u) * 2. - 1.;
+
+    // Along the bridge, up, and across, in halves of its width.
+    let long = length(b - a);
+    var at = c.x * 0.5 + 0.5;
+    var low = -0.28;
+    var high = 0.02;
+    var wide = c.z;
+    if box == 1u || box == 2u {
+        low = 0.02;
+        high = 0.16;
+        wide = (f32(box) * 2. - 3.) * (0.94 + 0.06 * c.z);
+    }
+    var foot = 0.;
+    if box > 2u {
+        let where_ = f32(box - 2u) * 0.25;
+        at = where_ + c.x * 0.14 * half / max(long, 1e-6);
+        wide = c.z * 0.72;
+        high = -0.2;
+        let p = mix(start.xy, end.xy, where_);
+        foot = ground(p) - mix(a.y, b.y, where_) - 0.1 * half;
+    }
+    var p = mix(a, b, at) + across * wide;
+    if box > 2u && c.y < 0. {
+        p.y += min(foot, high * half);
+    } else {
+        p.y += select(low, high, c.y > 0.) * half;
+    }
+    let forward = normalize(b - a);
+    var frame = mat3x3f(forward, vec3f(0., 1., 0.), across / max(half, 1e-9));
+    out.normal = frame[axis] * c[axis];
+    out.world = p;
+    out.base = vec3f(middle.x, middle.y, middle.z);
+    out.color = vec3f(0.55, 0.51, 0.45);
+    if box == 0u && axis == 1u && c.y > 0. { out.color = vec3f(0.50, 0.43, 0.33); }
+    if box > 2u { out.color = vec3f(0.42, 0.40, 0.37); }
+    out.clip = project(p);
+    return out;
+}
 @fragment
 fn object_color(v: Object) -> @location(0) vec4f {
     let normal = normalize(v.normal);

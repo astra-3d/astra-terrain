@@ -213,6 +213,8 @@ struct Scene {
     bumps: Option<Arc<Picture>>,
     path: Option<Arc<Line>>,
     points: Option<Arc<Points>>,
+    /// Three points for each: both ends of the deck, and the middle of its side.
+    bridges: Option<Arc<Points>>,
     /// The shape of the points, if they are objects, and the height of the first kind of
     /// it as a share of the map.
     objects: Option<(usize, f32)>,
@@ -259,6 +261,7 @@ impl PartialEq for Scene {
         looks(self) == looks(o)
             && shared(&self.ground, &o.ground)
             && shared(&self.water, &o.water)
+            && shared(&self.bridges, &o.bridges)
             && same(&self.color, &o.color)
             && shared(&self.bumps, &o.bumps)
             && shared(&self.path, &o.path)
@@ -299,6 +302,10 @@ pub fn viewer(document: Document, options: Options) -> Element {
                     _ => None,
                 },
                 points: match document.layer(4) {
+                    Some(Value::Cloud(points)) => Some(points),
+                    _ => None,
+                },
+                bridges: match document.bridges() {
                     Some(Value::Cloud(points)) => Some(points),
                     _ => None,
                 },
@@ -506,6 +513,10 @@ const OBJECT_DOTS: [[f32; 4]; 4] = [
 ];
 /// Corners of one object: four bands of six sides, two triangles each.
 const OBJECT_CORNERS: u32 = 4 * 6 * 6;
+/// Corners of one bridge: a deck, two parapets and three piers, each a box.
+const BRIDGE_CORNERS: u32 = 6 * 6 * 6;
+/// Both ends of a deck, and the middle of its side.
+type Bridge = [[f32; 3]; 3];
 
 /// The points and paths as instances of a line.
 struct Marks {
@@ -514,6 +525,9 @@ struct Marks {
     /// The shape of the points as dots, or none if they are no objects or stand upright.
     dots: Option<usize>,
     upright: bool,
+    bridges: Option<Arc<Points>>,
+    /// Those of the terrain, not of the flat map, and how many there are.
+    decks: Option<(wgpu::Buffer, u32)>,
     objects: Option<wgpu::Buffer>,
     buffer: Option<wgpu::Buffer>,
     count: u32,
@@ -560,6 +574,7 @@ struct Resources {
     pipeline: wgpu::RenderPipeline,
     marker: wgpu::RenderPipeline,
     object: wgpu::RenderPipeline,
+    bridge: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     maps: Option<Maps>,
     marks: Marks,
@@ -702,6 +717,11 @@ impl Resources {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3],
         };
+        let bridge = wgpu::VertexBufferLayout {
+            array_stride: size_of::<Bridge>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
+        };
         let instance = wgpu::VertexBufferLayout {
             array_stride: size_of::<Instance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -714,6 +734,7 @@ impl Resources {
             pipeline: pipeline("vertex", "fragment", &[]),
             marker: pipeline("mark", "mark_color", &[Some(instance)]),
             object: pipeline("object", "object_color", &[Some(object)]),
+            bridge: pipeline("bridge", "object_color", &[Some(bridge)]),
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Heightmap viewer"),
                 size: 12 * 16,
@@ -726,6 +747,8 @@ impl Resources {
                 points: None,
                 dots: None,
                 upright: false,
+                bridges: None,
+                decks: None,
                 objects: None,
                 buffer: None,
                 count: 0,
@@ -736,22 +759,46 @@ impl Resources {
     fn mark(&mut self, scene: &Scene) {
         let marks = &self.marks;
         let shape = scene.objects.map(|o| o.0);
-        let upright = shape.is_some() && scene.map.is_none();
+        let upright = scene.map.is_none();
         let dots = shape.filter(|_| !upright);
+        let stand = upright && shape.is_some();
         if shared(&marks.path, &scene.path)
+            && shared(&marks.bridges, &scene.bridges)
+            && marks.objects.is_some()
+                == (stand && scene.points.as_ref().is_some_and(|p| !p.is_empty()))
             && shared(&marks.points, &scene.points)
             && (marks.dots, marks.upright) == (dots, upright)
         {
             return;
         }
         let points = scene.points.as_deref().filter(|p| !p.is_empty());
-        let list = instances(scene.path.as_deref(), points.filter(|_| !upright), dots);
+        let mut list = instances(scene.path.as_deref(), points.filter(|_| !stand), dots);
+        let bridges = scene.bridges.as_deref().filter(|p| p.len() >= 3);
+        let decks: &[Bridge] = bridges.map_or(&[], |p| p.as_chunks().0);
+        if !upright {
+            // Over the dots of the forest, wider than the roads.
+            const DECK: [f32; 4] = [0.96, 0.93, 0.86, 1.];
+            let line = |[a, b, _]: &Bridge| [[a[0], a[1], a[2], 2.2], [b[0], b[1], b[2], 0.], DECK];
+            list.extend(decks.iter().map(line));
+        }
         self.marks = Marks {
             path: scene.path.clone(),
             points: scene.points.clone(),
             dots,
             upright,
-            objects: points.filter(|_| upright).map(|points| {
+            bridges: scene.bridges.clone(),
+            decks: (upright && !decks.is_empty()).then(|| {
+                let contents = bytemuck::cast_slice(decks);
+                let buffer = self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Bridges"),
+                        contents,
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                (buffer, decks.len() as u32)
+            }),
+            objects: points.filter(|_| stand).map(|points| {
                 self.device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("Objects"),
@@ -981,6 +1028,11 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
         pass.set_pipeline(&res.object);
         pass.set_vertex_buffer(0, buffer.slice(..));
         pass.draw(0..OBJECT_CORNERS, 0..points.len() as u32);
+    }
+    if let Some((buffer, count)) = &res.marks.decks {
+        pass.set_pipeline(&res.bridge);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..BRIDGE_CORNERS, 0..*count);
     }
     if let Some(buffer) = &res.marks.buffer {
         pass.set_pipeline(&res.marker);

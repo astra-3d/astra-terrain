@@ -832,6 +832,50 @@ fn chosen(roads: Vec<Road>, sites: usize, extra: f32) -> Vec<Road> {
     kept
 }
 
+/// The cells of each bridge, with dry ground at its ends. A bridge that forks is two.
+fn crossings(
+    roads: &[Road],
+    web: &Web,
+    wet: &[bool],
+    water: &dyn Fn([f32; 2]) -> bool,
+) -> Vec<Vec<usize>> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for road in roads {
+        let mut run: Vec<usize> = Vec::new();
+        let mut runs = Vec::new();
+        for pair in road.cells.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let new = a != b && (wet[a] || wet[b]) && seen.insert((a.min(b), a.max(b)));
+            if new && run.is_empty() {
+                run.push(a);
+            }
+            if new {
+                run.push(b);
+            } else {
+                runs.push(std::mem::take(&mut run));
+            }
+        }
+        runs.push(run);
+        for run in runs {
+            // The grid makes water wider than it is. What counts is where the way is wet.
+            let wet = |pair: &[usize]| {
+                let (a, b) = (web.at(pair[0]), web.at(pair[1]));
+                (0..=8).any(|i| water(along(a, b, i as f32 / 8.)))
+            };
+            let first = run.windows(2).position(wet);
+            let last = run.windows(2).rposition(wet);
+            if let (Some(first), Some(last)) = (first, last) {
+                out.push(run[first..=last + 1].to_vec());
+            }
+        }
+    }
+    out
+}
+fn along(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+    [0, 1].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+
 fn roads(node: &Node<'_>) -> Option<Out> {
     let (h, cloud) = (node.height("elevation")?, node.cloud("sites")?);
     let water = node.height("water_depth").map(|w| w.resized(h.n));
@@ -871,11 +915,52 @@ fn roads(node: &Node<'_>) -> Option<Out> {
     let mut level: BTreeMap<usize, f32> = (web.corners.iter())
         .map(|(&k, (at, _))| (k, ground.at(at[0], at[1])))
         .collect();
+    // Bridges are straight and pass over the water. The road rises to them.
+    let clear = node.f("Bridge Clearance").max(0.);
+    let mut fixed = ends.clone();
+    let mut held = BTreeSet::new();
+    let mut spans = Vec::new();
+    let is_wet = |[x, y]: [f32; 2]| (water.as_ref()).is_some_and(|w| w.at(x, y) > DRY);
+    for cells in crossings(&found, &web, &wet, &is_wet) {
+        let (first, last) = (cells[0], cells[cells.len() - 1]);
+        let (a, b) = (web.at(first), web.at(last));
+        let (mut from, mut to) = (level[&first], level[&last]);
+        let (mut both, mut start, mut end) = (0f32, 0f32, 0f32);
+        for t in (0..=32).map(|i| i as f32 / 32.) {
+            let at = along(a, b, t);
+            if is_wet(at) {
+                let miss = surface.at(at[0], at[1]) + clear - (from + (to - from) * t);
+                both = both.max(miss);
+                start = start.max(miss / (1. - t).max(0.25));
+                end = end.max(miss / t.max(0.25));
+            }
+        }
+        // An end that another bridge has as well stays where that one needs it.
+        match (held.contains(&first), held.contains(&last)) {
+            (false, false) => (from, to) = (from + both, to + both),
+            (false, true) => from += start,
+            (true, false) => to += end,
+            (true, true) => {}
+        }
+        for (i, k) in cells.iter().enumerate() {
+            let t = i as f32 / (cells.len() - 1) as f32;
+            let inner = i > 0 && i + 1 < cells.len();
+            if !held.insert(*k) && inner {
+                continue;
+            }
+            fixed.insert(*k);
+            level.insert(*k, from + (to - from) * t);
+            if inner && !ends.contains(k) {
+                web.corners.get_mut(k).expect("on a road").0 = along(a, b, t);
+            }
+        }
+        spans.push((a, b, from, to));
+    }
     for _ in 0..(node.f("Grading") * 60.).round() as usize {
         level = (web.corners.iter())
             .map(|(&k, (at, next))| {
                 let now = level[&k];
-                if ends.contains(&k) {
+                if fixed.contains(&k) {
                     return (k, now);
                 }
                 let mean = next.iter().map(|m| level[m]).sum::<f32>() / next.len() as f32;
@@ -927,6 +1012,21 @@ fn roads(node: &Node<'_>) -> Option<Out> {
             .map(|&on| [EARTH[0], EARTH[1], EARTH[2], on])
             .collect(),
     };
+    // Both ends of the deck, and the middle of its side.
+    let width = node.f("Road Width") / 2.;
+    let decks: Points = (spans.iter())
+        .filter(|(a, b, ..)| between(*a, *b) > 1e-6)
+        .flat_map(|&(a, b, from, to)| {
+            let [x, y] = along(a, b, 0.5);
+            let part = width / between(a, b);
+            let side = [x - (b[1] - a[1]) * part, y + (b[0] - a[0]) * part];
+            [
+                [a[0], a[1], from],
+                [b[0], b[1], to],
+                [side[0], side[1], (from + to) / 2.],
+            ]
+        })
+        .collect();
     // Without roads it is empty.
     let longest = found.iter().max_by_key(|r| r.cells.len());
     let points = (longest.iter().flat_map(|r| &r.cells))
@@ -945,6 +1045,7 @@ fn roads(node: &Node<'_>) -> Option<Out> {
         ("bridge_mask", bridges.into()),
         ("texture", paint.into()),
         ("path", path.into()),
+        ("bridges", decks.into()),
     ])
 }
 
@@ -1146,11 +1247,30 @@ mod tests {
         assert!(connected(&mask, places[0], places[1]));
         assert!(connected(&mask, places[0], places[2]));
         assert!(field(&out, "bridge_mask").range().1 > 0.9);
+        // Each bridge spans the river from bank to bank, above the water.
+        let decks = |out: &BTreeMap<String, Value>| match &out["bridges"] {
+            Value::Cloud(points) => points.to_vec(),
+            _ => panic!("no bridges"),
+        };
+        let bridges = decks(&out);
+        assert!(!bridges.is_empty());
+        for deck in bridges.as_chunks::<3>().0 {
+            let [a, b, side] = *deck;
+            assert!(
+                (a[0] - 0.5).abs() > 0.03 && (b[0] - 0.5).abs() > 0.03,
+                "{deck:?}"
+            );
+            assert!((a[0] < 0.5) != (b[0] < 0.5), "{deck:?}");
+            assert!(a[2] >= 0.353 - 1e-4 && b[2] >= 0.353 - 1e-4, "{deck:?}");
+            let middle = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+            assert!((between(middle, [side[0], side[1]]) - 0.01).abs() < 1e-4);
+        }
         // The river is wider than this, so the far side stays alone.
         let out = run("RoadNetwork", &inputs, &[width, ("Longest Bridge", 0.02)]);
         let mask = field(&out, "road_mask");
         assert!(connected(&mask, places[0], places[1]));
         assert_eq!(field(&out, "bridge_mask").range().1, 0.);
+        assert!(decks(&out).is_empty());
         assert!(!connected(&mask, places[0], places[2]));
     }
 

@@ -5,7 +5,7 @@ use super::super::field::{Field, Picture, ramp};
 use super::super::noise::Fractal;
 use super::super::units::World;
 use super::Node;
-use super::files::{ENGINES, objects, placed, said, write_png};
+use super::files::{ENGINES, bridges, objects, placed, said, write_png};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -236,6 +236,14 @@ pub fn export(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, S
         objects(points, engine, Some(node.seed()), world, on, &path)?;
         listed = Some(name);
     }
+    let mut crossed = None;
+    if let Some(points) = node.cloud("bridges") {
+        let on = |x: f32, y: f32| ground.at(f64::from(x), f64::from(y));
+        let name = format!("{stem}_bridges.csv");
+        let path = target.with_file_name(&name);
+        bridges(points, engine, world, on, &path)?;
+        crossed = Some(name);
+    }
 
     let (lo, hi) = ground.span();
     let (lo, hi) = (f64::from(lo) * world.height, f64::from(hi) * world.height);
@@ -260,6 +268,9 @@ pub fn export(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, S
     }
     if let Some(name) = listed {
         let _ = writeln!(text, "  \"objects\": \"{}\",", quoted(&name));
+    }
+    if let Some(name) = crossed {
+        let _ = writeln!(text, "  \"bridges\": \"{}\",", quoted(&name));
     }
     text += "  \"tiles\": [\n";
     let edge = world.metres();
@@ -366,6 +377,8 @@ mod tests {
             None,
             None,
             Some(vec![[0.5, 0.5, 0.7]].into()),
+            // From west to east, 100 m long and 20 m wide.
+            Some(vec![[0.5, 0.25, 2.], [0.55, 0.25, 2.], [0.525, 0.26, 2.]].into()),
         ];
         let node = Node::new(spec, &settings, &inputs, 33);
         let path = super::super::files::export(&node, "p", WORLD).unwrap();
@@ -415,6 +428,15 @@ mod tests {
         let there = lo + f32::from(a[256 * n + 256]) / 65535. * (hi - lo);
         assert!((up / 100. - there).abs() < 0.02, "{up} {there}");
         assert!(text.contains("\"objects\": \"land_objects.csv\""));
+        // The bridge points along X, which is east in Unreal, and is measured in centimetres.
+        let table = std::fs::read_to_string(folder.join("land_bridges.csv")).unwrap();
+        let bridge: Vec<f32> = (table.lines().nth(1).unwrap().split(','))
+            .map(|v| v.parse().unwrap())
+            .collect();
+        assert!(bridge[3].abs() < 0.01, "{bridge:?}");
+        assert!((bridge[4] - 10_000.).abs() < 1. && (bridge[5] - 4_000.).abs() < 1.);
+        assert_eq!(table.lines().count(), 2);
+        assert!(text.contains("\"bridges\": \"land_bridges.csv\""));
         // The last tile starts two thirds along the 2 km, in centimetres.
         assert!(text.contains("[133333.333, 133333.333, 0.000], \"heights\": \"land_x2_y2.png\""));
         assert_eq!(text.matches("\"corner\"").count(), 9);
