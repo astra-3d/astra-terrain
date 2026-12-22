@@ -614,8 +614,10 @@ fn texture(
         .create_view(&Default::default())
 }
 /// The depth of the water, which goes on below zero under the banks: how far the ground there
-/// is above the water beside it. Between two samples, the shore is where it is zero.
-fn shored(ground: &Field, water: &Field) -> Field {
+/// is above the water beside it. The second number is the same, but under the banks no
+/// further below zero than the water beside them is deep. The shore is where it is zero, which
+/// a steep bank would pull towards the samples in the water.
+fn shored(ground: &Field, water: &Field) -> Vec<[f32; 2]> {
     let n = ground.n;
     let resized;
     let water = if water.n == n {
@@ -624,14 +626,15 @@ fn shored(ground: &Field, water: &Field) -> Field {
         resized = water.resized(n);
         &resized
     };
-    // The surface as a sum and how many samples are in it, on ever coarser grids.
+    // The surface and the depth as sums and how many samples are in them, on ever coarser
+    // grids.
     let wet = parallel(n, |x, y| {
         let k = y * n + x;
         let depth = water.data[k];
         if depth > 0. {
-            [ground.data[k] + depth, 1.]
+            [ground.data[k] + depth, depth, 1.]
         } else {
-            [0.; 2]
+            [0.; 3]
         }
     });
     let mut grids = vec![(n, wet)];
@@ -641,12 +644,12 @@ fn shored(ground: &Field, water: &Field) -> Field {
         let (m, fine) = grids.last().expect("starts with one");
         let (m, half) = (*m, m.div_ceil(2));
         let next = parallel(half, |x, y| {
-            let mut sum = [0.; 2];
+            let mut sum = [0f32; 3];
             for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                 let (i, j) = (2 * x + i, 2 * y + j);
                 if i < m && j < m {
                     let v = fine[j * m + i];
-                    sum = [sum[0] + v[0], sum[1] + v[1]];
+                    sum = std::array::from_fn(|k| sum[k] + v[k]);
                 }
             }
             sum
@@ -654,29 +657,29 @@ fn shored(ground: &Field, water: &Field) -> Field {
         grids.push((half, next));
         reach *= 2;
     }
-    let data = parallel(n, |x, y| {
+    parallel(n, |x, y| {
         let k = y * n + x;
         if water.data[k] > 0. {
-            return water.data[k];
+            return [water.data[k]; 2];
         }
         // The nearest water, from the finest grid that has some around here.
         for (level, (m, grid)) in grids.iter().enumerate() {
             let (cx, cy) = (x >> level, y >> level);
-            let mut sum = [0.; 2];
+            let mut sum = [0f32; 3];
             for j in cy.saturating_sub(1)..=(cy + 1).min(m - 1) {
                 for i in cx.saturating_sub(1)..=(cx + 1).min(m - 1) {
                     let v = grid[j * m + i];
-                    sum = [sum[0] + v[0], sum[1] + v[1]];
+                    sum = std::array::from_fn(|k| sum[k] + v[k]);
                 }
             }
-            if sum[1] > 0. {
+            if sum[2] > 0. {
                 // Where the ground falls away, the water ends all the same.
-                return (sum[0] / sum[1] - ground.data[k]).min(-1e-3);
+                let below = (sum[0] / sum[2] - ground.data[k]).min(-1e-3);
+                return [below, below.max(-(sum[1] / sum[2]).max(1e-3))];
             }
         }
-        -1.
-    });
-    Field { n, data }
+        [-1.; 2]
+    })
 }
 
 fn heights(gpu: (&wgpu::Device, &wgpu::Queue), field: Option<&Field>) -> wgpu::TextureView {
@@ -928,13 +931,18 @@ impl Resources {
         let views = [
             heights(gpu, Some(&ground)),
             match &scene.water {
-                Some(water) => heights(gpu, Some(&shored(&ground, water))),
+                Some(water) => texture(
+                    gpu,
+                    ground.n,
+                    wgpu::TextureFormat::Rg32Float,
+                    bytemuck::cast_slice(&shored(&ground, water)),
+                ),
                 // Dry everywhere.
                 None => texture(
                     gpu,
                     1,
-                    wgpu::TextureFormat::R32Float,
-                    bytemuck::cast_slice(&[-1f32]),
+                    wgpu::TextureFormat::Rg32Float,
+                    bytemuck::cast_slice(&[-1f32; 2]),
                 ),
             },
             colors(gpu, scene.color.as_ref()),
@@ -1166,16 +1174,16 @@ mod tests {
             let row = n / 2 * n;
             for x in n / 2 - 4..=n / 2 + 1 + n.div_ceil(MESH) {
                 let k = row + x;
-                let surface = ground.data[k] + depth.data[k];
+                let surface = ground.data[k] + depth[k][0];
                 assert!((surface - level).abs() < 1e-3 + 1e-5, "{n} {x}: {surface}");
             }
-            assert!(depth.data[row + n / 2] > 0. && depth.data[row + n / 2 + 1] < 0.);
+            assert!(depth[row + n / 2][1] > 0. && depth[row + n / 2 + 1][1] < 0.);
         }
         // It does not spread where the ground falls away beside it.
         let ground = Field::generate(33, |x, _| 1. - x);
         let water = Field::generate(33, |x, _| if x < 0.5 { 0.01 } else { 0. });
         let depth = shored(&ground, &water);
-        assert!((0..33 * 33).all(|k| (depth.data[k] > 0.) == (water.data[k] > 0.)));
+        assert!((0..33 * 33).all(|k| (depth[k][1] > 0.) == (water.data[k] > 0.)));
     }
 
     /// Zooming goes to what is under the pointer and stays above the ground.

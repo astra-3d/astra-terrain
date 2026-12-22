@@ -898,12 +898,19 @@ fn crossings(
 ) -> Vec<Vec<usize>> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
+    // The grid makes water wider than it is, and misses the edges of some. What counts is
+    // where the way is wet.
+    let crosses = |a: usize, b: usize| {
+        let (a, b) = (web.at(a), web.at(b));
+        (0..=8).any(|i| water(along(a, b, i as f32 / 8.)))
+    };
     for road in roads {
         let mut run: Vec<usize> = Vec::new();
         let mut runs = Vec::new();
         for pair in road.cells.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            let new = a != b && (wet[a] || wet[b]) && seen.insert((a.min(b), a.max(b)));
+            let over = a != b && (wet[a] || wet[b] || crosses(a, b));
+            let new = over && seen.insert((a.min(b), a.max(b)));
             if new && run.is_empty() {
                 run.push(a);
             }
@@ -915,11 +922,7 @@ fn crossings(
         }
         runs.push(run);
         for run in runs {
-            // The grid makes water wider than it is. What counts is where the way is wet.
-            let wet = |pair: &[usize]| {
-                let (a, b) = (web.at(pair[0]), web.at(pair[1]));
-                (0..=8).any(|i| water(along(a, b, i as f32 / 8.)))
-            };
+            let wet = |pair: &[usize]| crosses(pair[0], pair[1]);
             let first = run.windows(2).position(wet);
             let last = run.windows(2).rposition(wet);
             if let (Some(first), Some(last)) = (first, last) {
@@ -991,8 +994,13 @@ fn roads(node: &Node<'_>) -> Option<Out> {
         let (a, b) = (web.at(first), web.at(last));
         let (mut from, mut to) = (level[&first], level[&last]);
         let (mut both, mut start, mut end) = (0f32, 0f32, 0f32);
-        for t in (0..=32).map(|i| i as f32 / 32.) {
+        // On a steep river the water is higher at one side of the deck than at the other.
+        let wide = node.f("Road Width") / 2. + 1. / h.n as f32;
+        let part = wide / between(a, b).max(1e-6);
+        let across = [(a[1] - b[1]) * part, (b[0] - a[0]) * part];
+        for (t, side) in (0..=32).flat_map(|i| [-1., 0., 1.].map(|s| (i as f32 / 32., s))) {
             let at = along(a, b, t);
+            let at = [0, 1].map(|i| at[i] + across[i] * side);
             if is_wet(at) {
                 let miss = surface.at(at[0], at[1]) + clear - (from + (to - from) * t);
                 both = both.max(miss);
@@ -1081,7 +1089,19 @@ fn roads(node: &Node<'_>) -> Option<Out> {
             return [was, on, on, on];
         }
         let level = if total > 0. { sum / total } else { was };
-        [was + (level - was) * most, on, 0., worn]
+        let mut now = was + (level - was) * most;
+        // Banks stay below the deck, all the more towards the middle.
+        for &(a, b, from, to) in &spans {
+            let (way, to_here) = ([b[0] - a[0], b[1] - a[1]], [x - a[0], y - a[1]]);
+            let long = between(a, b).max(1e-6);
+            let t = (way[0] * to_here[0] + way[1] * to_here[1]) / (long * long);
+            let off = between([x, y], along(a, b, t));
+            if (0. ..=1.).contains(&t) && off < half + 1.5 / h.n as f32 {
+                let inner = smooth(t.min(1. - t) * long / (2. * half));
+                now = now.min(from + (to - from) * t - clear * 0.6 * inner);
+            }
+        }
+        [now, on, 0., worn]
     });
     let (patches, grain) = (Fractal::new(60., 3, 74), Fractal::new(420., 2, 75));
     let paint = Picture::generate(h.n, |x, y| {
@@ -1346,6 +1366,27 @@ mod tests {
             assert!(a[2] >= 0.353 - 1e-4 && b[2] >= 0.353 - 1e-4, "{deck:?}");
             let middle = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
             assert!((between(middle, [side[0], side[1]]) - 0.01).abs() < 1e-4);
+        }
+        // A steep river, higher at one side of the deck than at the other.
+        let slope = Field::generate(N, |_, y| 0.3 + 0.8 * y);
+        let steep = [
+            ("elevation", slope.clone().into()),
+            inputs[1].clone(),
+            inputs[2].clone(),
+        ];
+        let out = run("RoadNetwork", &steep, &[width, ("Longest Bridge", 0.1)]);
+        let ground = field(&out, "elevation");
+        for deck in decks(&out).as_chunks::<3>().0 {
+            let [a, b, side] = *deck;
+            for t in [0.3, 0.4, 0.5, 0.6, 0.7] {
+                let [x, y] = along([a[0], a[1]], [b[0], b[1]], t);
+                let level = a[2] + (b[2] - a[2]) * t;
+                let up = (side[1] - (a[1] + b[1]) / 2.).abs();
+                if (x - 0.5).abs() < 0.025 {
+                    assert!(level > slope.at(x, y + up) + 0.05, "{deck:?}");
+                }
+                assert!(ground.at(x, y) < level, "{deck:?}");
+            }
         }
         // The river is wider than this, so the far side stays alone.
         let out = run("RoadNetwork", &inputs, &[width, ("Longest Bridge", 0.02)]);

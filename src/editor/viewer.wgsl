@@ -41,6 +41,51 @@ fn sample_at(map: texture_2d<f32>, uv: vec2f) -> vec4f {
     let b = mix(textureLoad(map, vec2u(i.x, j.y), 0), textureLoad(map, j, 0), f.x);
     return mix(a, b, f.y);
 }
+/// The four weights of a smooth curve through the samples around a place, and their slopes.
+fn curve(t: f32) -> vec4f {
+    let s = 1. - t;
+    return vec4f(s * s * s, 3. * t * t * t - 6. * t * t + 4., 3. * s * s * s - 6. * s * s + 4., t * t * t) / 6.;
+}
+fn rise(t: f32) -> vec4f {
+    let s = 1. - t;
+    return vec4f(-s * s, 3. * t * t - 4. * t, -3. * s * s + 4. * s, t * t) * 0.5;
+}
+/// A map without the corners that straight lines between its samples have.
+fn smooth_at(map: texture_2d<f32>, uv: vec2f) -> vec4f {
+    let last = vec2f(textureDimensions(map)) - 1.;
+    let p = clamp(uv, vec2f(0.), vec2f(1.)) * last;
+    let i = vec2i(p);
+    let f = fract(p);
+    let across = curve(f.x);
+    let down = curve(f.y);
+    var sum = vec4f(0.);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let k = clamp(i + vec2i(x, y) - 1, vec2i(0), vec2i(last));
+            sum += textureLoad(map, k, 0) * across[x] * down[y];
+        }
+    }
+    return sum;
+}
+/// How steeply the ground rises along both sides of the map.
+fn climb(uv: vec2f) -> vec2f {
+    let last = vec2f(textureDimensions(heights)) - 1.;
+    let p = clamp(uv, vec2f(0.), vec2f(1.)) * last;
+    let i = vec2i(p);
+    let f = fract(p);
+    let across = curve(f.x);
+    let down = curve(f.y);
+    let dx = rise(f.x);
+    let dy = rise(f.y);
+    var sum = vec2f(0.);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let k = clamp(i + vec2i(x, y) - 1, vec2i(0), vec2i(last));
+            sum += textureLoad(heights, k, 0).x * vec2f(dx[x] * down[y], across[x] * dy[y]);
+        }
+    }
+    return sum * last * u.eye.w;
+}
 fn ground(uv: vec2f) -> f32 { return sample_at(heights, uv).x * u.eye.w; }
 
 fn project(world: vec3f) -> vec4f {
@@ -49,6 +94,16 @@ fn project(world: vec3f) -> vec4f {
     let near = u.forward.w;
     return vec4f(dot(d, u.right.xyz) * u.right.w, dot(d, u.up.xyz) * u.up.w, (w - near) * 1.001, w);
 }
+/// The same, but drawn as if it were a little nearer: `lift` in the units of the world.
+fn project_nearer(world: vec3f, lift: f32) -> vec4f {
+    var clip = project(world);
+    let near = u.forward.w;
+    let w = max(clip.w - min(lift, clip.w * 0.1), near);
+    if clip.w > near { clip.z = (w - near) * 1.001 / w * clip.w; }
+    return clip;
+}
+/// Water and the bridges over it, against ground that is finer than the mesh.
+const LIFT = 0.0008;
 /// Where a place in the unit square is on the flat map.
 fn on_map(uv: vec2f) -> vec2f {
     let p = (uv - u.map.xy) * u.map.z * 2.;
@@ -101,7 +156,7 @@ fn vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) kind: u32)
     out.clip = project(out.world);
     // The mesh is coarser than the ground. What decides about the shore is the depth, so
     // the water is a little nearer than the ground it meets.
-    if kind == WATER { out.clip.z -= 0.001; }
+    if kind == WATER { out.clip = project_nearer(out.world, LIFT); }
     return out;
 }
 
@@ -129,11 +184,7 @@ fn finish(color: vec3f) -> vec3f {
 
 /// The direction the ground faces, with the bumps of the normal map on it.
 fn facing(uv: vec2f) -> vec3f {
-    let texel = 1. / (u.field.x - 1.);
-    var slope = vec2f(
-        ground(uv + vec2f(texel, 0.)) - ground(uv - vec2f(texel, 0.)),
-        ground(uv + vec2f(0., texel)) - ground(uv - vec2f(0., texel)),
-    ) / (4. * texel) * u.field.z;
+    var slope = climb(uv) * 0.5 * u.field.z;
     let bump = sample_at(normals, uv).xyz * 2. - 1.;
     slope += vec2f(-bump.x, bump.y) / max(bump.z, 0.05) * u.field.z;
     return normalize(vec3f(-slope.x, 1., -slope.y));
@@ -175,12 +226,12 @@ fn fragment(v: Varying) -> @location(0) vec4f {
             base = palette(clamp((height - u.tone.x) / (u.tone.y - u.tone.x), 0., 1.));
         }
         if u.look.z > 0.5 {
-            let c = sample_at(colors, v.uv);
+            let c = smooth_at(colors, v.uv);
             base = mix(base, c.rgb, c.a);
         }
         if u.look.y > 0.5 { base = normal.xzy * 0.5 + 0.5; }
         else if u.tone.w > 0.5 { base *= 0.25 + 0.95 * max(dot(normal, u.sun.xyz), 0.); }
-        let depth = sample_at(depths, v.uv).x;
+        let depth = smooth_at(depths, v.uv).y;
         return vec4f(mix(base, water_color(depth), wetness(depth) * 0.85), 1.);
     }
     if v.kind == PLANE {
@@ -194,7 +245,7 @@ fn fragment(v: Varying) -> @location(0) vec4f {
     if v.kind == WALL { return vec4f(vec3f(0.115), 1.); }
     let light = max(dot(normal, u.sun.xyz), 0.) * sunlight(v.world + vec3f(0., 0.002, 0.));
     if v.kind == WATER {
-        let depth = sample_at(depths, v.uv).x;
+        let depth = smooth_at(depths, v.uv).y;
         let wet = wetness(depth);
         if wet <= 0. { discard; }
         let deep = clamp(depth * 6., 0., 1.);
@@ -205,7 +256,7 @@ fn fragment(v: Varying) -> @location(0) vec4f {
     if u.look.y > 0.5 { return vec4f(normal.xzy * 0.5 + 0.5, 1.); }
     var base = vec3f(0.86);
     if u.look.z > 0.5 {
-        let c = sample_at(colors, v.uv);
+        let c = smooth_at(colors, v.uv);
         base = mix(base, pow(max(c.rgb, vec3f(0.)), vec3f(u.field.w / 2.)), c.a);
     }
     let sky = 0.5 + 0.5 * normal.y;
@@ -416,7 +467,8 @@ fn bridge(
     out.color = vec3f(0.55, 0.51, 0.45);
     if box == 0u && axis == 1u && c.y > 0. { out.color = vec3f(0.50, 0.43, 0.33); }
     if box > 2u { out.color = vec3f(0.42, 0.40, 0.37); }
-    out.clip = project(p);
+    // As much nearer as the water below it.
+    out.clip = project_nearer(p, LIFT);
     return out;
 }
 /// A house: walls that go into the ground, and a roof with its ridge between both ends.
