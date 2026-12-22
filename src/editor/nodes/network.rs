@@ -728,6 +728,10 @@ fn sites(node: &Node<'_>) -> Option<Out> {
     ])
 }
 
+/// How steeply a levelled site goes down to its shore, as height over distance in shares of
+/// the map.
+const SHORE: f32 = 2.;
+
 fn flatten(node: &Node<'_>) -> Option<Out> {
     let (h, sites) = (node.height("input")?, node.cloud("sites")?);
     let water = node.sampler("water_depth", 0.);
@@ -735,6 +739,7 @@ fn flatten(node: &Node<'_>) -> Option<Out> {
     let (vary, amount) = (node.f("Size Variation"), node.f("Flatness"));
     let (pick, rough) = (node.pick("Level"), node.f("Edge Roughness"));
     let calm = h.blurred(0.002);
+    let shore = (node.height("water_depth")).map(|w| w.resized(h.n).distance(0, |w| w > DRY));
     // Where it is, how large it is, and how high its ground becomes.
     let places: Vec<([f32; 2], f32, f32)> = (sites.iter())
         .map(|&[x, y, size]| {
@@ -780,7 +785,13 @@ fn flatten(node: &Node<'_>) -> Option<Out> {
         if total <= 0. {
             return [was, 0., 0.];
         }
-        [was + (sum / total - was) * most * amount, most, 0.]
+        let mut change = (sum / total - was) * most * amount;
+        // The ground under the water stays, so a site that ended there would be a wall.
+        if let Some(shore) = &shore {
+            let far = shore.data[k] * SHORE;
+            change *= smooth((far / change.abs().max(1e-6)).min(1.));
+        }
+        [was + change, most, 0.]
     });
     Some(vec![("output", out.into()), ("mask", mask.into())])
 }
@@ -1396,6 +1407,30 @@ mod tests {
         assert!((out.at(0.44, 0.5) - out.at(0.56, 0.5)).abs() < 1e-3);
         assert!((out.at(0.5, 0.5) - 0.5).abs() < 0.02);
         assert_eq!(out.at(0.1, 0.5), slope.at(0.1, 0.5));
+    }
+
+    #[test]
+    fn a_site_goes_down_to_the_shore() {
+        let slope = Field::generate(N, |x, _| x);
+        let river = Field::generate(N, |x, _| if (0.42..0.46).contains(&x) { 0.01 } else { 0. });
+        let inputs = [
+            ("input", slope.clone().into()),
+            ("sites", vec![[0.5, 0.5, 1.]].into()),
+            ("water_depth", river.clone().into()),
+        ];
+        let set = [
+            ("Site Radius", 0.1),
+            ("Flatness", 1.),
+            ("Edge Roughness", 0.),
+        ];
+        let out = field(&run("FlattenSite", &inputs, &set), "output");
+        let made = |x: f32| out.at(x, 0.5) - slope.at(x, 0.5);
+        assert_eq!(made(0.44), 0.);
+        assert!(made(0.5) > 0.01, "{}", made(0.5));
+        let row = N / 2 * N;
+        let step = |i: usize| (out.data[row + i + 1] - out.data[row + i]).abs() * N as f32;
+        let steepest = (N * 4 / 10..N / 2).map(step).fold(0., f32::max);
+        assert!(steepest < 1. + 2. * SHORE, "{steepest}");
     }
 
     /// Whether the road's mask connects two places.
