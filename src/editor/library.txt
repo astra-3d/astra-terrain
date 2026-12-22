@@ -49,7 +49,7 @@ Export|ExportPath|p:input||b:Add Project Name as Prefix,b:Auto Export on Node Up
 Export|ExportPointsToPly|v:point_data1,v:point_data2,v:point_data3,v:x,v:y,v:z||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin
 Export|ExportTexture|t:texture||b:16 bit,b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportTiled|h:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,e:PNG Bit Depth,p:File,i:Leading Zeroes,b:Overlapping Edges,b:Reverse y-indexing,i:Nb. of Tiles (x),i:Nb. of Tiles (y)
-Export|ExportWorld|h:elevation,t:splatmap,t:texture,h:detail mask,c:objects,c:bridges,c:houses||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Engine,e:Tile Size,i:Nb. of Tiles,b:Overlapping Edges,f:Detail Height,f:Detail Size,s:Seed
+Export|ExportWorld|h:elevation,t:splatmap,t:texture,h:detail mask,c:objects,c:bridges,c:houses,h:grass,h:rock,h:sand,h:snow,h:water_depth,h:roads,h:built,h:forest||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Engine,e:Tile Size,i:Nb. of Tiles,b:Overlapping Edges,f:Detail Height,f:Detail Size,s:Seed
 Export|ImportHeightmap||h:output|b:Clip Range,b:Flip Y,p:File,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:Sampling Method
 Export|ImportTexture||t:texture|b:flip_y,p:File
 Filter|PostProcess|h:in|h:out|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius

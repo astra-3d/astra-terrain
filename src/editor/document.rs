@@ -741,6 +741,14 @@ const WORLD: Example = Example {
         (12, "bridges", 19, "bridges"),
         (20, "houses", 16, "houses"),
         (20, "houses", 19, "houses"),
+        (14, "grass", 19, "grass"),
+        (14, "rock", 19, "rock"),
+        (14, "sand", 19, "sand"),
+        (14, "snow", 19, "snow"),
+        (9, "water_depth", 19, "water_depth"),
+        (12, "road_mask", 19, "roads"),
+        (20, "built_mask", 19, "built"),
+        (18, "coverage", 19, "forest"),
     ],
     routes: &[],
     values: &[
@@ -2031,7 +2039,15 @@ mod tests {
             ),
             (
                 "ExportWorld",
-                &["elevation", "splatmap", "texture", "detail mask", "objects"],
+                &[
+                    "elevation",
+                    "splatmap",
+                    "texture",
+                    "detail mask",
+                    "objects",
+                    "bridges",
+                    "houses",
+                ],
                 &[],
             ),
         ] {

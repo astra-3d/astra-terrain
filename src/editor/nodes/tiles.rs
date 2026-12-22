@@ -156,6 +156,19 @@ fn cubic(map: &Field, x: f64, y: f64, soft: f32) -> f32 {
         .sum()
 }
 
+/// Inputs that become a grey picture of their own, and the names of the files. Engines take
+/// one for each layer of a landscape.
+const MASKS: [(&str, &str); 8] = [
+    ("grass", "grass"),
+    ("rock", "rock"),
+    ("sand", "sand"),
+    ("snow", "snow"),
+    ("water_depth", "water"),
+    ("roads", "roads"),
+    ("built", "built"),
+    ("forest", "forest"),
+];
+
 /// What the files hold, for the status bar.
 pub fn summary(node: &Node<'_>, world: World) -> Option<String> {
     let grid = Grid::of(node);
@@ -178,6 +191,20 @@ pub fn export(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, S
     let pictures: Vec<(&str, &Picture)> = ["splatmap", "texture"]
         .into_iter()
         .filter_map(|name| Some((name, node.texture(name)?)))
+        .collect();
+    let masks: Vec<(&str, Field)> = (MASKS.iter())
+        .filter_map(|&(port, name)| {
+            let field = node.height(port)?;
+            // Water is where it has any depth.
+            let mask = field.map(|v| {
+                if name == "water" {
+                    ramp(0., 5e-4, v)
+                } else {
+                    v
+                }
+            });
+            Some((name, mask))
+        })
         .collect();
     let stem = (target.file_stem())
         .map(|s| s.to_string_lossy().into_owned())
@@ -209,6 +236,10 @@ pub fn export(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, S
                 pictures.iter().try_for_each(|(kind, picture)| {
                     let path = target.with_file_name(name(&format!("_{kind}"), i, j, "png"));
                     colors(picture, grid, (i, j), path)
+                })?;
+                masks.iter().try_for_each(|(kind, mask)| {
+                    let path = target.with_file_name(name(&format!("_{kind}"), i, j, "png"));
+                    grey(mask, grid, (i, j), path)
                 })
             });
             if let Err(e) = wrote {
@@ -288,7 +319,11 @@ pub fn export(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, S
         };
         let [a, b, c] = placed(engine, [first(i), y], 0., edge);
         let mut files = format!("\"heights\": \"{}\"", quoted(&name("", i, j, end)));
-        for (kind, _) in &pictures {
+        let kinds = pictures
+            .iter()
+            .map(|p| p.0)
+            .chain(masks.iter().map(|m| m.0));
+        for kind in kinds {
             let file = name(&format!("_{kind}"), i, j, "png");
             let _ = write!(files, ", \"{kind}\": \"{}\"", quoted(&file));
         }
@@ -302,6 +337,15 @@ pub fn export(node: &Node<'_>, target: &Path, world: World) -> Result<PathBuf, S
     let path = target.with_extension("json");
     std::fs::write(&path, text).map_err(|e| said(&path, &e))?;
     Ok(path)
+}
+/// A mask with as many samples as the heights of the tile, from black to white.
+fn grey(mask: &Field, grid: Grid, (i, j): (usize, usize), path: PathBuf) -> Result<(), String> {
+    let n = grid.size;
+    let values = (0..n * n).map(|k| {
+        let (x, y) = (grid.place(i, k % n), grid.place(j, k / n));
+        mask.at(x as f32, y as f32)
+    });
+    write_png(path, (n, n), png::ColorType::Grayscale, false, values).map(|_| ())
 }
 fn quoted(name: &str) -> String {
     name.replace('\\', "\\\\").replace('"', "\\\"")
@@ -381,6 +425,15 @@ mod tests {
             Some(vec![[0.5, 0.25, 2.], [0.55, 0.25, 2.], [0.525, 0.26, 2.]].into()),
             // A house that lies across it.
             Some(vec![[0.3, 0.2, 2.], [0.3, 0.21, 2.], [0.304, 0.205, 2.]].into()),
+            Some(Field::generate(33, |x, _| x).into()),
+            None,
+            None,
+            None,
+            // A shallow sea in the north.
+            Some(Field::generate(33, |_, y| if y < 0.2 { 0.01 } else { 0. }).into()),
+            None,
+            None,
+            None,
         ];
         let node = Node::new(spec, &settings, &inputs, 33);
         let path = super::super::files::export(&node, "p", WORLD).unwrap();
@@ -395,7 +448,7 @@ mod tests {
     fn hill() -> Field {
         Field::generate(33, |x, y| (x * 5.).sin() * 0.2 + y * 0.6 + 0.2)
     }
-    fn grey(path: &Path) -> Vec<u16> {
+    fn sixteen(path: &Path) -> Vec<u16> {
         let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
         let mut reader = png::Decoder::new(file).read_info().unwrap();
         let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
@@ -409,7 +462,7 @@ mod tests {
     fn tiles_meet_without_a_seam() {
         let (folder, text) = written("seams", &[("Engine", Setting::Choice(UNREAL))]);
         let n = 513;
-        let tile = |i: usize, j: usize| grey(&folder.join(format!("land_x{i}_y{j}.png")));
+        let tile = |i: usize, j: usize| sixteen(&folder.join(format!("land_x{i}_y{j}.png")));
         let (a, right, below) = (tile(1, 1), tile(2, 1), tile(1, 2));
         for k in 0..n {
             assert_eq!(a[k * n + n - 1], right[k * n]);
@@ -417,6 +470,24 @@ mod tests {
         }
         assert!(folder.join("land_splatmap_x2_y2.png").exists());
         assert!(text.contains("\"landscape_scale\""));
+        // Masks that are connected are pictures as large as the heights, and listed.
+        let mask = |name: &str| {
+            let file = std::fs::File::open(folder.join(name)).unwrap();
+            let decoder = png::Decoder::new(std::io::BufReader::new(file));
+            let mut reader = decoder.read_info().unwrap();
+            let kind = (reader.info().color_type, reader.info().bit_depth);
+            assert_eq!(kind, (png::ColorType::Grayscale, png::BitDepth::Eight));
+            let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+            reader.next_frame(&mut bytes).unwrap();
+            assert_eq!(bytes.len(), n * n);
+            bytes
+        };
+        let (west, east) = (mask("land_grass_x0_y1.png"), mask("land_grass_x2_y1.png"));
+        assert!(west[0] == 0 && east[n - 1] == 255);
+        let (north, south) = (mask("land_water_x1_y0.png"), mask("land_water_x1_y2.png"));
+        assert!(north[0] == 255 && south.iter().all(|&v| v == 0));
+        assert!(text.contains("\"water\": \"land_water_x1_y0.png\""));
+        assert!(!folder.join("land_rock_x0_y0.png").exists() && !text.contains("\"rock\""));
         // The object stands on the ground of the tile in the middle.
         let table = std::fs::read_to_string(folder.join("land_objects.csv")).unwrap();
         let up: f32 = (table.lines().nth(1).unwrap().split(',').nth(2).unwrap())
@@ -459,8 +530,8 @@ mod tests {
         let (map, n) = (hill(), 513);
         let (lo, hi) = map.range();
         let at = |v: u16| lo + f32::from(v) / 65535. * (hi - lo);
-        let north_west = grey(&folder.join("land_x0_y0.png"));
-        let south_east = grey(&folder.join("land_x2_y2.png"));
+        let north_west = sixteen(&folder.join("land_x0_y0.png"));
+        let south_east = sixteen(&folder.join("land_x2_y2.png"));
         assert!((at(north_west[0]) - map.data[0]).abs() < 1e-4);
         assert!((at(south_east[n * n - 1]) - map.data[33 * 33 - 1]).abs() < 1e-4);
         std::fs::remove_dir_all(folder).unwrap();

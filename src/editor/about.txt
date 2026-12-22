@@ -49,7 +49,7 @@ ExportPath|Writes the points of a path to a CSV file.
 ExportPointsToPly|Writes points given as lists of numbers, with up to three values each, to a PLY file.
 ExportTexture|Writes a texture as a picture.
 ExportTiled|Cuts a heightmap into tiles and writes one picture for each.
-ExportWorld|Writes a large world in tiles for a game engine, with more samples than the map has and fine detail between them. A list of the tiles gives their places and heights. Objects are written to a table, standing on the finished ground, and bridges and houses to one each with their direction, length and width. Detail lies on slopes, or where the mask is white.
+ExportWorld|Writes a large world in tiles for a game engine, with more samples than the map has and fine detail between them. A list of the tiles gives their places and heights. Each mask becomes a grey picture for every tile, white where its layer is, for your own materials, plants and water. Objects are written to a table, standing on the finished ground, and bridges and houses to one each with their direction, length and width. Detail lies on slopes, or where the mask is white.
 ImportHeightmap|Reads a heightmap from a PNG picture.
 ImportTexture|Reads a texture from a PNG picture.
 PostProcess|Applies only the corrections at the end of the panel: gain, gamma, smoothing and range.
