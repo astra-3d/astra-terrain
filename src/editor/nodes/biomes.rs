@@ -178,7 +178,8 @@ fn layers(node: &Node<'_>) -> Option<Out> {
             let d = s.open.at(x, y) + off * beach;
             1. - band(beach, beach * (0.05 + 0.6 * soft), d)
         });
-        let bed = if wet(x, y) > 1e-5 { 1. } else { 0. };
+        // Grass goes down to the water, so a shore between two samples has no seam of sand.
+        let bed = ramp(5e-4, 5e-3, wet(x, y));
         let sand = shore.max(bed).max(given(&dry));
         let rock = rock * (1. - snow);
         let sand = sand * (1. - snow - rock).max(0.);

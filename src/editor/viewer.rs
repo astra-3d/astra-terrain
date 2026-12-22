@@ -1,7 +1,7 @@
 //! The viewer: the terrain in perspective or as a flat map, with points and paths on it,
 //! drawn on the GPU.
 use super::document::Document;
-use super::field::{Field, Line, Picture, Points, Value};
+use super::field::{Field, Line, Picture, Points, Value, parallel};
 use crate::relief::gpu::{Attachments, DEPTH, SAMPLES};
 use astra::reactive::{Signal, signal};
 use astra::render::{
@@ -610,6 +610,72 @@ fn texture(
         )
         .create_view(&Default::default())
 }
+/// The depth of the water, which goes on below zero under the banks: how far the ground there
+/// is above the water beside it. Between two samples, the shore is where it is zero.
+fn shored(ground: &Field, water: &Field) -> Field {
+    let n = ground.n;
+    let resized;
+    let water = if water.n == n {
+        water
+    } else {
+        resized = water.resized(n);
+        &resized
+    };
+    // The surface as a sum and how many samples are in it, on ever coarser grids.
+    let wet = parallel(n, |x, y| {
+        let k = y * n + x;
+        let depth = water.data[k];
+        if depth > 0. {
+            [ground.data[k] + depth, 1.]
+        } else {
+            [0.; 2]
+        }
+    });
+    let mut grids = vec![(n, wet)];
+    // Corners of the drawn mesh can be this far from the water beside them.
+    let mut reach = 1;
+    while reach <= 2 * n.div_ceil(MESH) {
+        let (m, fine) = grids.last().expect("starts with one");
+        let (m, half) = (*m, m.div_ceil(2));
+        let next = parallel(half, |x, y| {
+            let mut sum = [0.; 2];
+            for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (i, j) = (2 * x + i, 2 * y + j);
+                if i < m && j < m {
+                    let v = fine[j * m + i];
+                    sum = [sum[0] + v[0], sum[1] + v[1]];
+                }
+            }
+            sum
+        });
+        grids.push((half, next));
+        reach *= 2;
+    }
+    let data = parallel(n, |x, y| {
+        let k = y * n + x;
+        if water.data[k] > 0. {
+            return water.data[k];
+        }
+        // The nearest water, from the finest grid that has some around here.
+        for (level, (m, grid)) in grids.iter().enumerate() {
+            let (cx, cy) = (x >> level, y >> level);
+            let mut sum = [0.; 2];
+            for j in cy.saturating_sub(1)..=(cy + 1).min(m - 1) {
+                for i in cx.saturating_sub(1)..=(cx + 1).min(m - 1) {
+                    let v = grid[j * m + i];
+                    sum = [sum[0] + v[0], sum[1] + v[1]];
+                }
+            }
+            if sum[1] > 0. {
+                // Where the ground falls away, the water ends all the same.
+                return (sum[0] / sum[1] - ground.data[k]).min(-1e-3);
+            }
+        }
+        -1.
+    });
+    Field { n, data }
+}
+
 fn heights(gpu: (&wgpu::Device, &wgpu::Queue), field: Option<&Field>) -> wgpu::TextureView {
     let format = wgpu::TextureFormat::R32Float;
     match field {
@@ -851,7 +917,16 @@ impl Resources {
         };
         let views = [
             heights(gpu, Some(&ground)),
-            heights(gpu, scene.water.as_deref()),
+            match &scene.water {
+                Some(water) => heights(gpu, Some(&shored(&ground, water))),
+                // Dry everywhere.
+                None => texture(
+                    gpu,
+                    1,
+                    wgpu::TextureFormat::R32Float,
+                    bytemuck::cast_slice(&[-1f32]),
+                ),
+            },
             colors(gpu, scene.color.as_ref()),
             match &scene.bumps {
                 Some(t) => colors(gpu, Some(&Value::Texture(t.clone()))),
@@ -1062,6 +1137,32 @@ mod tests {
         map.pan(rect.height(), Vec2::new(10., 6.));
         let moved = map.place(rect, at + Vec2::new(10., 6.));
         assert!(near(before, moved));
+    }
+
+    /// Water goes on into a bank at its level, so the shore is where the two meet.
+    #[test]
+    fn the_shore_is_between_the_samples() {
+        for n in [65, 2 * MESH + 1] {
+            let last = (n - 1) as f32;
+            let slope = |x: f32| 0.2 + (x - 0.5) * 0.4;
+            let ground = Field::generate(n, |x, _| slope(x));
+            // Level water that ends a third of a sample past a column of them.
+            let level = slope(0.5 + 0.33 / last);
+            let water = Field::generate(n, |x, _| (level - slope(x)).max(0.));
+            let depth = shored(&ground, &water);
+            let row = n / 2 * n;
+            for x in n / 2 - 4..=n / 2 + 1 + n.div_ceil(MESH) {
+                let k = row + x;
+                let surface = ground.data[k] + depth.data[k];
+                assert!((surface - level).abs() < 1e-3 + 1e-5, "{n} {x}: {surface}");
+            }
+            assert!(depth.data[row + n / 2] > 0. && depth.data[row + n / 2 + 1] < 0.);
+        }
+        // It does not spread where the ground falls away beside it.
+        let ground = Field::generate(33, |x, _| 1. - x);
+        let water = Field::generate(33, |x, _| if x < 0.5 { 0.01 } else { 0. });
+        let depth = shored(&ground, &water);
+        assert!((0..33 * 33).all(|k| (depth.data[k] > 0.) == (water.data[k] > 0.)));
     }
 
     /// Zooming goes to what is under the pointer and stays above the ground.

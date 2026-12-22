@@ -17,6 +17,8 @@ const CELL: f32 = 1. / (GRID - 1) as f32;
 const DRY: f32 = 1e-5;
 /// The most sites that roads connect.
 const SITES: usize = 64;
+/// How far the banks of a river go down beside it where the ground is lower, in half widths.
+const BANK: f32 = 1.2;
 /// Dry and trodden earth.
 const EARTH: [[f32; 3]; 2] = [[0.53, 0.47, 0.37], [0.34, 0.29, 0.22]];
 
@@ -516,7 +518,7 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
                 level: [level[a], level[b]],
                 half,
                 depth: [a, last].map(|k| deep * size(k).powf(0.35)),
-                reach: half[0].max(half[1]) * (1. + valley),
+                reach: half[0].max(half[1]) * (1. + valley.max(BANK)),
             }
         })
         .collect();
@@ -531,22 +533,32 @@ fn rivers(node: &Node<'_>) -> Option<Out> {
         let was = h.data[k];
         let (mut bed, mut top, mut mask) = (was, f32::MIN, 0f32);
         let mut deepest = 0f32;
-        let mut channel = false;
-        let mut lowest = f32::MAX;
+        // The level and depth of the water here or closest to here, how far away it is in
+        // half widths, and all weights. A steep river is much lower a little further down,
+        // so pieces count far less than those that are nearer.
+        let (mut level, mut deep, mut d, mut total) = (0., 0., f32::MAX, 0.);
         for p in near.at(x, y) {
-            let (l, d) = (p.level, p.far / p.half);
-            if d < 1. {
-                channel = true;
-                let floor = l - p.depth * (1. - d * d);
-                // Beside a brook, the surface is that of the river that is deeper there.
-                if floor < lowest {
-                    (lowest, top) = (floor, l - 0.25 * p.depth);
-                }
-                bed = bed.min(floor);
-                deepest = deepest.max(p.depth);
-                mask = mask.max(1. - ramp(0.75, 1., d));
+            let far = p.far / p.half;
+            let weight = p.depth.max(1e-4).powi(2) / (far + 0.05).powi(8);
+            level += weight * p.level;
+            deep += weight * p.depth;
+            total += weight;
+            d = d.min(far);
+            mask = mask.max(1. - ramp(0.75, 1., far));
+        }
+        let channel = d < 1.;
+        if total > 0. {
+            (level, deep) = (level / total, deep / total);
+            // Where the ground beside it is lower than its water, a bank holds it.
+            if water.as_ref().is_none_or(|w| w.data[k] <= 0.) {
+                let rise = (level - was).clamp(0., 3. * deep);
+                bed += rise * (1. - smooth((d - 1.) / BANK));
+            }
+            if channel {
+                bed = bed.min(level - deep * (1. - d * d));
+                (top, deepest) = (level - 0.25 * deep, deep);
             } else if valley > 0. && d < 1. + valley {
-                bed = bed.min(l + (was - l).max(0.) * smooth((d - 1.) / valley));
+                bed = bed.min(level + (was - level).max(0.) * smooth((d - 1.) / valley));
             }
         }
         let mut lake_mask = 0f32;
@@ -1175,8 +1187,9 @@ mod tests {
             .collect();
         assert!(level.windows(2).all(|w| w[1] <= w[0] + 4e-3), "{level:?}");
         assert!(level[0] - level[level.len() - 1] > 0.2);
-        // It only digs, and there is water in it.
-        assert!(bed.data.iter().zip(&valley().data).all(|(a, b)| a <= b));
+        // It only digs, apart from its banks, and there is water in it.
+        let raised = |k: usize| bed.data[k] - valley().data[k];
+        assert!((0..N * N).all(|k| depth.data[k] <= 0. || raised(k) <= 0.02));
         assert!(
             line.points
                 .iter()
@@ -1200,7 +1213,6 @@ mod tests {
         let surface = |k: usize| bed.data[k] + depth.data[k];
         let level = surface(inside[0]);
         assert!(inside.iter().all(|&k| (surface(k) - level).abs() < 1e-4));
-        assert!(bed.data.iter().zip(&ground.data).all(|(a, b)| a <= b));
         // Dry ground beside it is not below its water.
         for &k in &inside {
             for m in neighbours(N, k).filter(|&m| depth.data[m] <= 0.) {

@@ -99,6 +99,9 @@ fn vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) kind: u32)
     }
     out.world = vec3f(out.uv.x * 2. - 1., y, out.uv.y * 2. - 1.);
     out.clip = project(out.world);
+    // The mesh is coarser than the ground. What decides about the shore is the depth, so
+    // the water is a little nearer than the ground it meets.
+    if kind == WATER { out.clip.z -= 0.001; }
     return out;
 }
 
@@ -148,6 +151,10 @@ fn palette(v: f32) -> vec3f {
     let warm = mix(dark, vec3f(0.96, 0.48, 0.22), smoothstep(0.4, 0.75, v));
     return mix(warm, vec3f(1., 0.96, 0.70), smoothstep(0.72, 1., v));
 }
+/// From 0 on land to 1 in the water, over a pixel or the water's first centimetres.
+fn wetness(depth: f32) -> f32 {
+    return smoothstep(0., max(fwidth(depth), 0.0004), depth);
+}
 fn water_color(depth: f32) -> vec3f {
     return mix(vec3f(0.36, 0.62, 0.70), vec3f(0.05, 0.22, 0.36), clamp(depth * 6., 0., 1.));
 }
@@ -174,8 +181,7 @@ fn fragment(v: Varying) -> @location(0) vec4f {
         if u.look.y > 0.5 { base = normal.xzy * 0.5 + 0.5; }
         else if u.tone.w > 0.5 { base *= 0.25 + 0.95 * max(dot(normal, u.sun.xyz), 0.); }
         let depth = sample_at(depths, v.uv).x;
-        let wet = smoothstep(0.0004, 0.0016, depth);
-        return vec4f(mix(base, water_color(depth), wet * 0.85), 1.);
+        return vec4f(mix(base, water_color(depth), wetness(depth) * 0.85), 1.);
     }
     if v.kind == PLANE {
         let lines = abs(fract(v.world.xz * 4. + 0.5) - 0.5) / grid_width;
@@ -189,11 +195,12 @@ fn fragment(v: Varying) -> @location(0) vec4f {
     let light = max(dot(normal, u.sun.xyz), 0.) * sunlight(v.world + vec3f(0., 0.002, 0.));
     if v.kind == WATER {
         let depth = sample_at(depths, v.uv).x;
-        if depth < 0.0008 { discard; }
+        let wet = wetness(depth);
+        if wet <= 0. { discard; }
         let deep = clamp(depth * 6., 0., 1.);
         let view = normalize(u.eye.xyz - v.world);
         let glint = pow(max(dot(normalize(view + u.sun.xyz), vec3f(0., 1., 0.)), 0.), 120.);
-        return vec4f(finish(water_color(depth) + glint * 0.5), mix(0.55, 0.94, deep));
+        return vec4f(finish(water_color(depth) + glint * 0.5), wet * mix(0.55, 0.94, deep));
     }
     if u.look.y > 0.5 { return vec4f(normal.xzy * 0.5 + 0.5, 1.); }
     var base = vec3f(0.86);
