@@ -17,7 +17,7 @@ It gives you the terrain and its masks. Trees, walls, water and materials are yo
 
 ## Run
 
-Needs a stable Rust toolchain. It has been tested on macOS; windows on Windows and Linux are not verified yet.
+Needs a stable Rust toolchain, and on Linux `pkg-config` and the development files of fontconfig (`libfontconfig1-dev` on Debian and Ubuntu). It has been tested on macOS; windows on Windows and Linux are not verified yet.
 
 ```sh
 cargo run --release
