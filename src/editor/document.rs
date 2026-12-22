@@ -310,8 +310,8 @@ pub const RESOLUTIONS: [(&str, usize); 4] =
 /// The choice of a layer that shows none of its ports.
 const NOTHING: usize = usize::MAX;
 
-/// The port that carries bridges, which the viewer shows beside the points.
-const BRIDGES: &str = "bridges";
+/// The ports that carry what was built, which the viewer shows beside the points.
+pub const BUILT: [&str; 2] = ["bridges", "houses"];
 
 /// A layer of the viewer: its name and the port types it can show.
 pub const LAYERS: [(&str, &[&str]); 6] = [
@@ -690,6 +690,7 @@ const WORLD: Example = Example {
         ("BiomeMask", 2352., 400.),
         ("ScatterObjects", 2608., 432.),
         ("ExportWorld", 2864., 480.),
+        ("TownLayout", 1840., 448.),
     ],
     links: &[
         (0, "elevation", 6, "background"),
@@ -711,28 +712,35 @@ const WORLD: Example = Example {
         (11, "output", 12, "elevation"),
         (10, "sites", 12, "sites"),
         (9, "water_depth", 12, "water_depth"),
-        (12, "elevation", 13, "elevation"),
+        (12, "elevation", 20, "elevation"),
+        (10, "sites", 20, "sites"),
+        (9, "water_depth", 20, "water_depth"),
+        (12, "road_mask", 20, "road_mask"),
+        (20, "elevation", 13, "elevation"),
         (9, "water_depth", 13, "water_depth"),
-        (12, "elevation", 14, "elevation"),
+        (20, "elevation", 14, "elevation"),
         (9, "water_depth", 14, "water_depth"),
         (13, "biomes", 14, "biomes"),
         (14, "texture", 15, "texture1"),
         (12, "texture", 15, "texture2"),
-        (12, "elevation", 16, "elevation"),
+        (20, "texture", 15, "texture3"),
+        (20, "elevation", 16, "elevation"),
         (9, "water_depth", 16, "water_depth"),
         (15, "texture", 16, "texture"),
         (18, "cloud", 16, "cloud"),
         (13, "biomes", 17, "biomes"),
         (17, "mask", 18, "density"),
-        (12, "elevation", 18, "elevation"),
+        (20, "elevation", 18, "elevation"),
         (9, "water_depth", 18, "water_depth"),
-        (12, "road_mask", 18, "mask avoid"),
-        (12, "elevation", 19, "elevation"),
+        (20, "built_mask", 18, "mask avoid"),
+        (20, "elevation", 19, "elevation"),
         (14, "splatmap", 19, "splatmap"),
         (15, "texture", 19, "texture"),
         (18, "cloud", 19, "objects"),
         (12, "bridges", 16, "bridges"),
         (12, "bridges", 19, "bridges"),
+        (20, "houses", 16, "houses"),
+        (20, "houses", 19, "houses"),
     ],
     routes: &[],
     values: &[
@@ -747,7 +755,7 @@ const WORLD: Example = Example {
     groups: &[
         ("World", &[0, 1]),
         ("Regions", &[2, 3, 4, 5]),
-        ("Towns and roads", &[10, 11, 12]),
+        ("Towns and roads", &[10, 11, 12, 20]),
         ("Biomes", &[13, 14, 17, 18]),
     ],
     selected: 13,
@@ -1136,7 +1144,7 @@ impl Document {
                 .enumerate()
                 .filter(|(_, p)| LAYERS[layer].1.contains(&p.kind.as_str()))
                 // They are drawn as what they are.
-                .filter(|(_, p)| p.label != BRIDGES)
+                .filter(|(_, p)| !BUILT.contains(&p.label.as_str()))
                 .map(|(i, p)| (input, i, p.label.clone()))
                 .collect::<Vec<_>>()
         };
@@ -1180,15 +1188,16 @@ impl Document {
             })
         })
     }
-    /// The bridges that go into the node in the viewer or come out of it.
-    pub fn bridges(self) -> Option<Value> {
+    /// The bridges or houses, one of [`BUILT`], that go into the node in the viewer or come
+    /// out of it.
+    pub fn built(self, name: &str) -> Option<Value> {
         if !self.visible[4].get() {
             return None;
         }
         let id = self.shown.get()?;
         let graph = self.graph.get();
         let node = graph.node(id)?;
-        let place = |ports: &[Port]| ports.iter().position(|p| p.label == BRIDGES);
+        let place = |ports: &[Port]| ports.iter().position(|p| p.label == name);
         let (output, input) = (place(&node.outputs), place(&node.inputs));
         self.results.with(|results| {
             let computed = results.get(&id)?;

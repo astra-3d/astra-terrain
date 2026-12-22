@@ -1,6 +1,6 @@
 //! The viewer: the terrain in perspective or as a flat map, with points and paths on it,
 //! drawn on the GPU.
-use super::document::Document;
+use super::document::{BUILT, Document};
 use super::field::{Field, Line, Picture, Points, Value, parallel};
 use crate::relief::gpu::{Attachments, DEPTH, SAMPLES};
 use astra::reactive::{Signal, signal};
@@ -213,8 +213,8 @@ struct Scene {
     bumps: Option<Arc<Picture>>,
     path: Option<Arc<Line>>,
     points: Option<Arc<Points>>,
-    /// Three points for each: both ends of the deck, and the middle of its side.
-    bridges: Option<Arc<Points>>,
+    /// Bridges and houses, three points for each: both ends, and the middle of its side.
+    built: [Option<Arc<Points>>; 2],
     /// The shape of the points, if they are objects, and the height of the first kind of
     /// it as a share of the map.
     objects: Option<(usize, f32)>,
@@ -261,7 +261,7 @@ impl PartialEq for Scene {
         looks(self) == looks(o)
             && shared(&self.ground, &o.ground)
             && shared(&self.water, &o.water)
-            && shared(&self.bridges, &o.bridges)
+            && (self.built.iter().zip(&o.built)).all(|(a, b)| shared(a, b))
             && same(&self.color, &o.color)
             && shared(&self.bumps, &o.bumps)
             && shared(&self.path, &o.path)
@@ -305,10 +305,10 @@ pub fn viewer(document: Document, options: Options) -> Element {
                     Some(Value::Cloud(points)) => Some(points),
                     _ => None,
                 },
-                bridges: match document.bridges() {
+                built: BUILT.map(|name| match document.built(name) {
                     Some(Value::Cloud(points)) => Some(points),
                     _ => None,
-                },
+                }),
                 objects: document.objects().map(|shape| {
                     (
                         shape,
@@ -515,8 +515,10 @@ const OBJECT_DOTS: [[f32; 4]; 4] = [
 const OBJECT_CORNERS: u32 = 4 * 6 * 6;
 /// Corners of one bridge: a deck, two parapets and three piers, each a box.
 const BRIDGE_CORNERS: u32 = 6 * 6 * 6;
-/// Both ends of a deck, and the middle of its side.
-type Bridge = [[f32; 3]; 3];
+/// Those of a house: a box and a roof of two slopes and two gables.
+const HOUSE_CORNERS: u32 = 36 + 18;
+/// Both ends of a deck or a ridge, and the middle of its side.
+type Plan = [[f32; 3]; 3];
 
 /// The points and paths as instances of a line.
 struct Marks {
@@ -525,9 +527,9 @@ struct Marks {
     /// The shape of the points as dots, or none if they are no objects or stand upright.
     dots: Option<usize>,
     upright: bool,
-    bridges: Option<Arc<Points>>,
+    built: [Option<Arc<Points>>; 2],
     /// Those of the terrain, not of the flat map, and how many there are.
-    decks: Option<(wgpu::Buffer, u32)>,
+    plans: [Option<(wgpu::Buffer, u32)>; 2],
     objects: Option<wgpu::Buffer>,
     buffer: Option<wgpu::Buffer>,
     count: u32,
@@ -574,7 +576,8 @@ struct Resources {
     pipeline: wgpu::RenderPipeline,
     marker: wgpu::RenderPipeline,
     object: wgpu::RenderPipeline,
-    bridge: wgpu::RenderPipeline,
+    /// For bridges and for houses.
+    built: [wgpu::RenderPipeline; 2],
     uniforms: wgpu::Buffer,
     maps: Option<Maps>,
     marks: Marks,
@@ -783,8 +786,8 @@ impl Resources {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3],
         };
-        let bridge = wgpu::VertexBufferLayout {
-            array_stride: size_of::<Bridge>() as u64,
+        let plan = wgpu::VertexBufferLayout {
+            array_stride: size_of::<Plan>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
         };
@@ -800,7 +803,8 @@ impl Resources {
             pipeline: pipeline("vertex", "fragment", &[]),
             marker: pipeline("mark", "mark_color", &[Some(instance)]),
             object: pipeline("object", "object_color", &[Some(object)]),
-            bridge: pipeline("bridge", "object_color", &[Some(bridge)]),
+            built: ["bridge", "house"]
+                .map(|name| pipeline(name, "object_color", &[Some(plan.clone())])),
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Heightmap viewer"),
                 size: 12 * 16,
@@ -813,8 +817,8 @@ impl Resources {
                 points: None,
                 dots: None,
                 upright: false,
-                bridges: None,
-                decks: None,
+                built: [None, None],
+                plans: [None, None],
                 objects: None,
                 buffer: None,
                 count: 0,
@@ -829,7 +833,7 @@ impl Resources {
         let dots = shape.filter(|_| !upright);
         let stand = upright && shape.is_some();
         if shared(&marks.path, &scene.path)
-            && shared(&marks.bridges, &scene.bridges)
+            && (marks.built.iter().zip(&scene.built)).all(|(a, b)| shared(a, b))
             && marks.objects.is_some()
                 == (stand && scene.points.as_ref().is_some_and(|p| !p.is_empty()))
             && shared(&marks.points, &scene.points)
@@ -839,30 +843,36 @@ impl Resources {
         }
         let points = scene.points.as_deref().filter(|p| !p.is_empty());
         let mut list = instances(scene.path.as_deref(), points.filter(|_| !stand), dots);
-        let bridges = scene.bridges.as_deref().filter(|p| p.len() >= 3);
-        let decks: &[Bridge] = bridges.map_or(&[], |p| p.as_chunks().0);
+        let plans = [0, 1]
+            .map(|i| -> &[Plan] { scene.built[i].as_deref().map_or(&[], |p| p.as_chunks().0) });
         if !upright {
-            // Over the dots of the forest, wider than the roads.
-            const DECK: [f32; 4] = [0.96, 0.93, 0.86, 1.];
-            let line = |[a, b, _]: &Bridge| [[a[0], a[1], a[2], 2.2], [b[0], b[1], b[2], 0.], DECK];
-            list.extend(decks.iter().map(line));
+            // Over the dots of the forest. Bridges are wider than the roads.
+            const LOOKS: [(f32, [f32; 4]); 2] =
+                [(2.2, [0.96, 0.93, 0.86, 1.]), (1.6, [0.62, 0.27, 0.19, 1.])];
+            for (plans, (wide, color)) in plans.iter().zip(LOOKS) {
+                let line =
+                    |[a, b, _]: &Plan| [[a[0], a[1], a[2], wide], [b[0], b[1], b[2], 0.], color];
+                list.extend(plans.iter().map(line));
+            }
         }
         self.marks = Marks {
             path: scene.path.clone(),
             points: scene.points.clone(),
             dots,
             upright,
-            bridges: scene.bridges.clone(),
-            decks: (upright && !decks.is_empty()).then(|| {
-                let contents = bytemuck::cast_slice(decks);
-                let buffer = self
-                    .device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Bridges"),
-                        contents,
-                        usage: wgpu::BufferUsages::VERTEX,
-                    });
-                (buffer, decks.len() as u32)
+            built: scene.built.clone(),
+            plans: plans.map(|plans| {
+                (upright && !plans.is_empty()).then(|| {
+                    let contents = bytemuck::cast_slice(plans);
+                    let buffer =
+                        self.device
+                            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                label: Some("Bridges or houses"),
+                                contents,
+                                usage: wgpu::BufferUsages::VERTEX,
+                            });
+                    (buffer, plans.len() as u32)
+                })
             }),
             objects: points.filter(|_| stand).map(|points| {
                 self.device
@@ -1104,10 +1114,13 @@ fn draw(resources: &mut Option<Resources>, scene: &Scene, frame: GpuFrame<'_>) {
         pass.set_vertex_buffer(0, buffer.slice(..));
         pass.draw(0..OBJECT_CORNERS, 0..points.len() as u32);
     }
-    if let Some((buffer, count)) = &res.marks.decks {
-        pass.set_pipeline(&res.bridge);
-        pass.set_vertex_buffer(0, buffer.slice(..));
-        pass.draw(0..BRIDGE_CORNERS, 0..*count);
+    let corners = [BRIDGE_CORNERS, HOUSE_CORNERS];
+    for ((plans, pipeline), corners) in res.marks.plans.iter().zip(&res.built).zip(corners) {
+        if let Some((buffer, count)) = plans {
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..corners, 0..*count);
+        }
     }
     if let Some(buffer) = &res.marks.buffer {
         pass.set_pipeline(&res.marker);

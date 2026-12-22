@@ -78,7 +78,7 @@ fn show(spec: &Spec) -> Show {
         "WorldSketch" => return Show::Wet,
         "RegionMap" => return Show::Texture,
         "RegionBlend" => return Show::Block,
-        "RegionMask" | "RoadNetwork" => return Show::Mask,
+        "RegionMask" | "RoadNetwork" | "TownLayout" => return Show::Mask,
         "BiomeMask" => return Show::Mask,
         "BiomeMap" | "LayerWeights" => return Show::Texture,
         "ScatterObjects" => return Show::Drawing,
@@ -238,6 +238,8 @@ fn sample(spec: &Spec, how: Show, i: usize, n: usize) -> Option<Value> {
         ("cloud", "sites") if spec.name == "FlattenSite" => {
             vec![[0.36, 0.62, 1.], [0.7, 0.42, 0.6]].into()
         }
+        ("cloud", "sites") if spec.name == "TownLayout" => vec![[0.5, 0.5, 1.]].into(),
+        (_, "road_mask") => return None,
         ("cloud", "sites") => [
             [0.1, 0.3],
             [0.34, 0.74],
@@ -371,6 +373,13 @@ fn tuned(spec: &Spec) -> Vec<(&'static str, Setting)> {
         "RoadNetwork" => vec![
             ("Road Width", Number(0.028)),
             ("Extra Connections", Number(0.8)),
+        ],
+        "TownLayout" => vec![
+            ("Town Radius", Number(0.5)),
+            ("Square Size", Number(0.16)),
+            ("Street Width", Number(0.045)),
+            ("House Size", Number(0.075)),
+            ("Steepest Slope", Number(8.)),
         ],
         "RegionMask" => vec![("Region", Number(2.))],
         "PostProcess" => vec![("Gain", Number(3.))],
@@ -630,7 +639,7 @@ fn draw(spec: &Spec, width: usize) -> Option<Canvas> {
         let i = (spec.outputs.iter()).position(|o| names.contains(&o.1))?;
         made.get(i)?.as_ref()
     };
-    let main = port(&["road_mask"])
+    let main = port(&["road_mask", "built_mask"])
         .or_else(|| port(&["out", "output", "elevation", "R"]))
         .or_else(|| port(&["texture"]).filter(|_| how == Show::Texture))
         .or(made.iter().flatten().next())?;

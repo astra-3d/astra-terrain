@@ -360,10 +360,10 @@ pub fn objects(
     std::fs::write(path, text).map_err(|e| said(path, &e))
 }
 
-/// Writes a line for each bridge: the middle of its deck, the turn that points the engine's
+/// Writes a line for each bridge or house: the middle of its deck or floor, the turn that points the engine's
 /// forward axis along it, its length and width, and both ends. That axis is X in Unreal, Y in
 /// Blender and Z in the others.
-pub fn bridges(
+pub fn plans(
     points: &Points,
     engine: usize,
     world: World,
@@ -674,7 +674,7 @@ mod tests {
             .iter()
             .enumerate()
         {
-            bridges(&decks, engine, World::default(), |_, _| 0., &path).unwrap();
+            plans(&decks, engine, World::default(), |_, _| 0., &path).unwrap();
             let text = std::fs::read_to_string(&path).unwrap();
             for (line, turn) in text.lines().skip(1).zip(turns) {
                 let yaw: f64 = line.split(',').nth(3).unwrap().parse().unwrap();

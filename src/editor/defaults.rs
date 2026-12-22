@@ -64,6 +64,13 @@ pub fn number(node: &str, kind: Kind, name: &str) -> (f64, RangeInclusive<f64>, 
         ("ScatterObjects", "Spacing") => (0.008, 0.002..=0.2),
         ("ScatterObjects", "Steepest Slope") => (3., 0.05..=10.),
         ("ScatterObjects", "Clearance") => (0.003, 0.0..=0.1),
+        ("TownLayout", "Town Radius") => (0.026, 0.002..=0.2),
+        ("TownLayout", "Size Variation") => (0.5, 0.0..=1.),
+        ("TownLayout", "Square Size") => (0.007, 0.0..=0.05),
+        ("TownLayout", "Street Width") => (0.0012, 0.0003..=0.02),
+        ("TownLayout", "House Size") => (0.0022, 0.0005..=0.02),
+        ("TownLayout", "Density") => (0.8, 0.0..=1.),
+        ("TownLayout", "Steepest Slope") => (1.6, 0.05..=8.),
         ("RoadNetwork", "Extra Connections") => (0.3, 0.0..=1.),
 
         // Hydraulic nodes.

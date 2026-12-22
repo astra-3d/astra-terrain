@@ -6,6 +6,7 @@ RiverNetwork|Finds where rain gathers and digs the largest rivers with their tri
 PlaceSites|Finds places for towns: flat, dry, near water and apart from each other. The best place comes first and is the largest.
 FlattenSite|Levels the ground around each site, so that there is room to build.
 RoadNetwork|Connects all sites with roads that avoid steep ground and cross water only where a bridge is short enough. The path is the longest road. Bridges are three points each: both ends of the deck and the middle of its side.
+TownLayout|Lays out a town at each site: a square, streets that take up the roads that come in, and houses along them, not in water or on steep ground. The mask covers all of it and the roads, to keep trees away. Houses are three points each: both ends of the ridge and the middle of the front.
 BiomeMap|Decides from height, water and rain what grows where: nine biomes from beach to snow, as numbers for BiomeMask and as colours.
 BiomeMask|Selects one biome, for every node that takes a mask.
 LayerWeights|Mixes four ground materials by slope, height and water. The splatmap has grass, rock, sand and snow in its red, green, blue and alpha.
@@ -20,7 +21,7 @@ HeightmapToNormalMap|Computes the direction of the surface as a normal map.
 HeightmapToRGBA|Packs up to four heightmaps into the channels of one texture.
 Compare|Shows two heightmaps in opposite quarters of one picture, divided by two lines you can move.
 Debug|Passes a heightmap on and shows its numbers.
-Preview|Collects height, water, colours, points, paths and bridges into one view.
+Preview|Collects height, water, colours, points, paths, bridges and houses into one view.
 DepositionFillHoles|Lays soil into hollows, a little with each pass.
 DepressionFilling|Fills every closed hollow up to its lowest rim, so that water can leave everywhere.
 Thermal|Lets loose material slide down wherever a slope is too steep.
@@ -48,7 +49,7 @@ ExportPath|Writes the points of a path to a CSV file.
 ExportPointsToPly|Writes points given as lists of numbers, with up to three values each, to a PLY file.
 ExportTexture|Writes a texture as a picture.
 ExportTiled|Cuts a heightmap into tiles and writes one picture for each.
-ExportWorld|Writes a large world in tiles for a game engine, with more samples than the map has and fine detail between them. A list of the tiles gives their places and heights. Objects are written to a table, standing on the finished ground, and bridges to another with their direction, length and width. Detail lies on slopes, or where the mask is white.
+ExportWorld|Writes a large world in tiles for a game engine, with more samples than the map has and fine detail between them. A list of the tiles gives their places and heights. Objects are written to a table, standing on the finished ground, and bridges and houses to one each with their direction, length and width. Detail lies on slopes, or where the mask is white.
 ImportHeightmap|Reads a heightmap from a PNG picture.
 ImportTexture|Reads a texture from a PNG picture.
 PostProcess|Applies only the corrections at the end of the panel: gain, gamma, smoothing and range.

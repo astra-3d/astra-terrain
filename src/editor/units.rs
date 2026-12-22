@@ -132,7 +132,7 @@ fn quantity(node: &str, kind: Kind, name: &str) -> Option<Quantity> {
             "Blend Width" | "Border Width" | "Edge Softness" | "distance_min" | "distance_max"
             | "Bed Half-Width" | "River Width" | "Minimum Distance" | "Edge Margin" | "Site Radius"
             | "Road Width" | "Shoulder Width" | "Longest Bridge" | "Beach Width" | "Sand Width"
-            | "Clearance",
+            | "Clearance" | "Town Radius" | "Square Size" | "Street Width" | "House Size",
         )
         | ("FlattenSite", "Falloff Width")
         | ("ScatterObjects", "Spacing")
@@ -158,7 +158,7 @@ fn quantity(node: &str, kind: Kind, name: &str) -> Option<Quantity> {
         | ("CoastalErosionProfile", "Shore Slope")
         | ("SelectSoilFlow", "Ref. Talus")
         | ("SelectRivers", "talus_ref")
-        | ("PlaceSites" | "ScatterObjects", "Steepest Slope")
+        | ("PlaceSites" | "ScatterObjects" | "TownLayout", "Steepest Slope")
         | ("LayerWeights", "Rock Slope")
         | ("ThermalFlatten", "talus_global") => Quantity::Limit,
         _ => return None,
@@ -287,6 +287,11 @@ mod tests {
             ("RoadNetwork", "Longest Bridge"),
             ("RoadNetwork", "Bridge Clearance"),
             ("RoadNetwork", "Slope Avoidance"),
+            ("TownLayout", "Town Radius"),
+            ("TownLayout", "Square Size"),
+            ("TownLayout", "Street Width"),
+            ("TownLayout", "House Size"),
+            ("TownLayout", "Steepest Slope"),
             ("ThermalScree", "Slope"),
             ("ValleyFill", "Slope"),
             ("ProjectTalus", "Slope"),

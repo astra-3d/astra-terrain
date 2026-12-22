@@ -419,6 +419,66 @@ fn bridge(
     out.clip = project(p);
     return out;
 }
+/// A house: walls that go into the ground, and a roof with its ridge between both ends.
+@vertex
+fn house(
+    @builtin(vertex_index) index: u32,
+    @location(0) start: vec3f, // places and heights of the ends of the ridge, on the floor
+    @location(1) end: vec3f,
+    @location(2) side: vec3f, // the middle of the front
+) -> Object {
+    var out: Object;
+    let a = vec3f(start.x * 2. - 1., start.z * u.eye.w, start.y * 2. - 1.);
+    let b = vec3f(end.x * 2. - 1., end.z * u.eye.w, end.y * 2. - 1.);
+    let middle = (a + b) * 0.5;
+    let across = vec3f(side.x * 2. - 1., middle.y, side.y * 2. - 1.) - middle;
+    let half = max(length(across), 1e-9);
+    let chance = fract(sin(vec3f(dot(start.xy, vec2f(12.9898, 78.233)),
+        dot(start.xy, vec2f(39.346, 11.135)), dot(end.xy, vec2f(73.156, 52.235)))) * 43758.547);
+    // One floor or two.
+    let walls = half * select(1.05, 1.7, chance.x > 0.7);
+    let ridge = walls + half * (0.8 + 0.35 * chance.y);
+    var corners = array(0u, 1u, 2u, 2u, 1u, 3u);
+    // Along the ridge from -1 to 1, up, and across in halves of the depth.
+    var p: vec3f;
+    var normal: vec3f;
+    let plaster = mix(vec3f(0.66, 0.60, 0.49), vec3f(0.50, 0.42, 0.33), chance.z);
+    out.color = plaster;
+    if index < 36u {
+        let face = index / 6u;
+        let corner = corners[index % 6u];
+        let axis = face / 2u;
+        var c = vec3f(0.);
+        c[axis] = f32(face & 1u) * 2. - 1.;
+        c[(axis + 1u) % 3u] = f32(corner & 1u) * 2. - 1.;
+        c[(axis + 2u) % 3u] = f32(corner >> 1u) * 2. - 1.;
+        normal = vec3f(0.);
+        normal[axis] = c[axis];
+        p = vec3f(c.x, select(-0.8 * half, walls, c.y > 0.), c.z);
+        if c.y < 0. { out.color *= 0.75; }
+    } else if index < 48u {
+        // The roof reaches over the walls.
+        let slope = f32((index - 36u) / 6u) * 2. - 1.;
+        let corner = corners[index % 6u];
+        let low = f32(corner >> 1u);
+        let fall = (ridge - walls) * 1.18;
+        p = vec3f((f32(corner & 1u) * 2. - 1.) * 1.07, ridge - low * fall, slope * low * 1.18);
+        normal = normalize(vec3f(0., half, slope * (ridge - walls)));
+        out.color = mix(vec3f(0.34, 0.17, 0.12), vec3f(0.27, 0.23, 0.20), smoothstep(0.35, 0.65, chance.y))
+            * (0.85 + 0.3 * chance.x);
+    } else {
+        let gable = f32((index - 48u) / 3u) * 2. - 1.;
+        let corner = index % 3u;
+        p = vec3f(gable, select(walls, ridge, corner == 2u), select(f32(corner) * 2. - 1., 0., corner == 2u));
+        normal = vec3f(gable, 0., 0.);
+    }
+    let along = (b - a) * 0.5;
+    out.world = middle + along * p.x + vec3f(0., p.y, 0.) + across * p.z;
+    out.normal = normalize(normalize(along) * normal.x + vec3f(0., normal.y, 0.) + across / half * normal.z);
+    out.base = middle;
+    out.clip = project(out.world);
+    return out;
+}
 @fragment
 fn object_color(v: Object) -> @location(0) vec4f {
     let normal = normalize(v.normal);

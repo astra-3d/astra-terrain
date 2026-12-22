@@ -6,6 +6,7 @@ World|RiverNetwork|h:elevation,h:water_depth,h:moisture|h:elevation,h:water_dept
 World|PlaceSites|h:elevation,h:water_depth,h:mask|c:sites,h:suitability|i:Site Count,f:Minimum Distance,f:Steepest Slope,f:Water Attraction,r:Elevation Range,f:Edge Margin,s:Seed
 World|FlattenSite|h:input,c:sites,h:water_depth|h:output,h:mask|f:Site Radius,f:Size Variation,f:Falloff Width,f:Flatness,e:Level,f:Edge Roughness,s:Seed
 World|RoadNetwork|h:elevation,c:sites,h:water_depth,h:mask nogo|h:elevation,h:road_mask,h:bridge_mask,t:texture,p:path,c:bridges|f:Road Width,f:Shoulder Width,f:Slope Avoidance,f:Longest Bridge,f:Bridge Clearance,f:Extra Connections,f:Grading
+World|TownLayout|h:elevation,c:sites,h:water_depth,h:road_mask|h:elevation,h:built_mask,t:texture,c:houses|f:Town Radius,f:Size Variation,f:Square Size,f:Street Width,f:House Size,f:Density,f:Steepest Slope,s:Seed
 World|BiomeMap|h:elevation,h:water_depth,h:moisture|h:biomes,h:temperature,h:moisture,t:texture|f:Temperature,f:Height Cooling,f:Colder North,f:Moisture,f:Beach Width,f:Border Wander,s:Seed
 World|BiomeMask|h:biomes|h:mask|e:Biome,f:Edge Softness
 World|LayerWeights|h:elevation,h:water_depth,h:biomes|t:texture,h:grass,h:rock,h:sand,h:snow,t:splatmap|f:Rock Slope,f:Snow Line,f:Sand Width,f:Transition,f:Detail,s:Seed
@@ -20,7 +21,7 @@ Converter|HeightmapToNormalMap|h:input|t:normal map|
 Converter|HeightmapToRGBA|h:A,h:B,h:G,h:R|t:RGBA|
 Debug|Compare|h:a,h:b|h:output|f:X-cutslice Position,f:Y-cutslice Position,b:Swap Inputs
 Debug|Debug|h:input||
-Debug|Preview|h:elevation,h:water_depth,h:scalar,t:texture,t:normal map,c:cloud,p:path,c:bridges||
+Debug|Preview|h:elevation,h:water_depth,h:scalar,t:texture,t:normal map,c:cloud,p:path,c:bridges,c:houses||
 Erosion/Deposition|DepositionFillHoles|h:input,h:mask|h:output,h:deposition|i:Iterations,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,f:Radius,f:Strength
 Erosion/Deposition|DepressionFilling|h:input|h:output,h:fill map|b:remap fill map
 Erosion/Deposition|Thermal|h:input,h:mask|h:output,h:deposition|f:Duration,b:mask_activate,f:mask_gain,b:mask_inverse,f:mask_radius,e:mask_type,f:Gain,f:Gamma,b:Invert Output,f:Mix Factor,e:Mix Method,r:Remap Range,r:Saturation Range,f:Smoothing Radius,b:Scale with Elevation,f:Slope
@@ -48,7 +49,7 @@ Export|ExportPath|p:input||b:Add Project Name as Prefix,b:Auto Export on Node Up
 Export|ExportPointsToPly|v:point_data1,v:point_data2,v:point_data3,v:x,v:y,v:z||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,f:xmax,f:xmin,f:ymax,f:ymin,f:zmax,f:zmin
 Export|ExportTexture|t:texture||b:16 bit,b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File
 Export|ExportTiled|h:input||b:Add Project Name as Prefix,b:Auto Export on Node Update,e:PNG Bit Depth,p:File,i:Leading Zeroes,b:Overlapping Edges,b:Reverse y-indexing,i:Nb. of Tiles (x),i:Nb. of Tiles (y)
-Export|ExportWorld|h:elevation,t:splatmap,t:texture,h:detail mask,c:objects,c:bridges||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Engine,e:Tile Size,i:Nb. of Tiles,b:Overlapping Edges,f:Detail Height,f:Detail Size,s:Seed
+Export|ExportWorld|h:elevation,t:splatmap,t:texture,h:detail mask,c:objects,c:bridges,c:houses||b:Add Project Name as Prefix,b:Auto Export on Node Update,p:File,e:Engine,e:Tile Size,i:Nb. of Tiles,b:Overlapping Edges,f:Detail Height,f:Detail Size,s:Seed
 Export|ImportHeightmap||h:output|b:Clip Range,b:Flip Y,p:File,f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius,e:Sampling Method
 Export|ImportTexture||t:texture|b:flip_y,p:File
 Filter|PostProcess|h:in|h:out|f:Gain,f:Gamma,b:Invert Output,r:Remap Range,r:Saturation Range,f:Smoothing Radius

@@ -18,6 +18,7 @@ mod network;
 mod patterns;
 pub mod texture;
 pub mod tiles;
+mod towns;
 mod water;
 pub mod world;
 #[cfg(test)]
@@ -382,6 +383,7 @@ pub fn compute(node: &Node<'_>) -> Vec<Option<Value>> {
         {
             network::compute(node)
         }
+        ("World", _) if node.spec.name == "TownLayout" => towns::compute(node),
         ("World", _)
             if matches!(
                 node.spec.name,

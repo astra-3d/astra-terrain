@@ -14,13 +14,13 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 const GRID: usize = 256;
 const CELL: f32 = 1. / (GRID - 1) as f32;
 /// Less water than this is dry.
-const DRY: f32 = 1e-5;
+pub(super) const DRY: f32 = 1e-5;
 /// The most sites that roads connect.
-const SITES: usize = 64;
+pub(super) const SITES: usize = 64;
 /// How far the banks of a river go down beside it where the ground is lower, in half widths.
 const BANK: f32 = 1.2;
 /// Dry and trodden earth.
-const EARTH: [[f32; 3]; 2] = [[0.53, 0.47, 0.37], [0.34, 0.29, 0.22]];
+pub(super) const EARTH: [[f32; 3]; 2] = [[0.53, 0.47, 0.37], [0.34, 0.29, 0.22]];
 
 pub fn compute(node: &Node<'_>) -> Option<Out> {
     match node.spec.name {
@@ -52,7 +52,7 @@ fn cell(x: f32, y: f32) -> usize {
     let [i, j] = [x, y].map(|v| (v.clamp(0., 1.) / CELL).round() as usize);
     j * GRID + i
 }
-fn between(a: [f32; 2], b: [f32; 2]) -> f32 {
+pub(super) fn between(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
@@ -133,25 +133,25 @@ impl Web {
 
 /// A straight piece of a river or road, with values at both ends.
 #[derive(Clone, Copy)]
-struct Piece {
-    a: [f32; 2],
-    b: [f32; 2],
-    level: [f32; 2],
+pub(super) struct Piece {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub level: [f32; 2],
     /// Half of the width.
-    half: [f32; 2],
-    depth: [f32; 2],
+    pub half: [f32; 2],
+    pub depth: [f32; 2],
     /// How far from the middle it changes the ground.
-    reach: f32,
+    pub reach: f32,
 }
 /// What a [`Piece`] is at the place on it that is nearest.
-struct Near {
-    far: f32,
-    level: f32,
-    half: f32,
-    depth: f32,
+pub(super) struct Near {
+    pub far: f32,
+    pub level: f32,
+    pub half: f32,
+    pub depth: f32,
 }
 impl Piece {
-    fn near(&self, x: f32, y: f32) -> Near {
+    pub fn near(&self, x: f32, y: f32) -> Near {
         let along = [self.b[0] - self.a[0], self.b[1] - self.a[1]];
         let long = (along[0].powi(2) + along[1].powi(2)).max(1e-12);
         let t = ((x - self.a[0]) * along[0] + (y - self.a[1]) * along[1]) / long;
@@ -166,13 +166,13 @@ impl Piece {
     }
 }
 /// The pieces by the squares of the map they reach into.
-struct Nearby {
+pub(super) struct Nearby {
     pieces: Vec<Piece>,
     squares: Vec<Vec<u32>>,
 }
 impl Nearby {
     const SIDE: usize = 64;
-    fn new(pieces: Vec<Piece>) -> Self {
+    pub fn new(pieces: Vec<Piece>) -> Self {
         let mut squares = vec![Vec::new(); Self::SIDE * Self::SIDE];
         for (i, p) in pieces.iter().enumerate() {
             let [across, down] = [0, 1].map(|k| {
@@ -190,7 +190,7 @@ impl Nearby {
     fn square(v: f32) -> usize {
         ((v * Self::SIDE as f32).max(0.) as usize).min(Self::SIDE - 1)
     }
-    fn at(&self, x: f32, y: f32) -> impl Iterator<Item = Near> + '_ {
+    pub fn at(&self, x: f32, y: f32) -> impl Iterator<Item = Near> + '_ {
         let square = &self.squares[Self::square(y) * Self::SIDE + Self::square(x)];
         (square.iter().map(|&i| &self.pieces[i as usize])).filter_map(move |p| {
             let near = p.near(x, y);
@@ -199,7 +199,10 @@ impl Nearby {
     }
 }
 /// Several fields at once, computed from the place and the number of a cell.
-fn fields<const K: usize>(n: usize, f: impl Fn(f32, f32, usize) -> [f32; K] + Sync) -> [Field; K] {
+pub(super) fn fields<const K: usize>(
+    n: usize,
+    f: impl Fn(f32, f32, usize) -> [f32; K] + Sync,
+) -> [Field; K] {
     const { assert!(K <= 4) }
     let last = (n - 1) as f32;
     let all = parallel(n, |i, j| {
@@ -926,7 +929,7 @@ fn crossings(
     }
     out
 }
-fn along(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+pub(super) fn along(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
     [0, 1].map(|i| a[i] + (b[i] - a[i]) * t)
 }
 
