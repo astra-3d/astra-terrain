@@ -692,10 +692,7 @@ mod tests {
         use super::super::super::library::{find, specs};
         use super::super::super::nodes::Setting;
         let spec = &specs()[find("ExportInstances").unwrap()];
-        let world = World {
-            size: 2.,
-            height: 500.,
-        };
+        let world = World::new(2., 500.);
         let line = |engine: usize| {
             let name = format!("astra-objects-{}-{engine}.csv", std::process::id());
             let file = std::env::temp_dir().join(name);
@@ -728,10 +725,7 @@ mod tests {
         use super::super::super::library::{find, specs};
         use super::super::super::{defaults, nodes::Setting};
         let spec = &specs()[find("ExportAsset").unwrap()];
-        let world = World {
-            size: 8.,
-            height: 1600.,
-        };
+        let world = World::new(8., 1600.);
         let largest = |real: bool| {
             let name = format!("astra-size-{}-{real}.obj", std::process::id());
             let file = std::env::temp_dir().join(name);

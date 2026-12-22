@@ -398,6 +398,8 @@ pub struct Document {
     /// Edge of the map in kilometres, and metres from height 0 to 1: a [`World`].
     pub size: Signal<f64>,
     pub peak: Signal<f64>,
+    /// The relief at which limits on slopes hold: see [`World::slopes`].
+    slopes: Signal<Option<f64>>,
     /// The node the viewer stays with, and the node it shows.
     pub pinned: Signal<Option<u64>>,
     pub shown: Signal<Option<u64>>,
@@ -772,6 +774,7 @@ impl Document {
             resolution: signal(1),
             size: signal(World::default().size),
             peak: signal(World::default().height),
+            slopes: signal(World::default().slopes),
             pinned: signal(None),
             shown: signal(None),
             held: signal(None),
@@ -827,11 +830,21 @@ impl Document {
         World {
             size: self.size.get(),
             height: self.peak.get(),
+            slopes: self.slopes.get(),
         }
+    }
+    /// Whether limits on slopes keep their angle when the size of the world changes.
+    pub fn holds_slopes(self) -> bool {
+        self.slopes.get().is_some()
+    }
+    pub fn hold_slopes(self, on: bool) {
+        let world = untrack(|| self.world());
+        self.slopes.set(world.holding(on).slopes);
     }
     fn set_world(self, world: World) {
         self.size.set_if_changed(world.size);
         self.peak.set_if_changed(world.height);
+        self.slopes.set_if_changed(world.slopes);
     }
     fn selected(self) -> Option<u64> {
         let graph = self.graph.get();
@@ -888,7 +901,7 @@ impl Document {
         self.open(vec![Sheet::new(MAIN, graph, selected)]);
         self.project.set(example.name.into());
         let (size, height) = example.world;
-        self.set_world(World { size, height });
+        self.set_world(World::new(size, height));
         self.pinned.set(Some(example.shown));
         for &(node, name, value) in example.values {
             let settings = self.settings(node as u64).expect("just added");
@@ -1049,6 +1062,7 @@ impl Document {
     fn steps(self, tags: HashMap<u64, u64>) -> Option<Vec<Step>> {
         let graphs = self.graphs();
         let open = self.graph.get();
+        let world = self.world();
         let mut inputs: HashMap<Socket, (u64, usize)> = HashMap::new();
         for link in graphs.iter().flat_map(|g| g.links()) {
             inputs.insert(link.to, (link.from.node, link.from.port));
@@ -1074,7 +1088,15 @@ impl Document {
                 settings: settings
                     .items
                     .iter()
-                    .map(|(_, name, c)| (*name, c.setting()))
+                    .map(|&(kind, name, c)| {
+                        let value = match c.setting() {
+                            Setting::Number(v) => {
+                                Setting::Number(world.applied(spec.name, kind, name, v))
+                            }
+                            other => other,
+                        };
+                        (name, value)
+                    })
                     .collect(),
                 inputs: (0..ports)
                     .map(|port| inputs.get(&Socket { node: id, port }).copied())
@@ -1582,7 +1604,7 @@ impl Document {
             return Err(FOREIGN);
         }
         self.open(sheets);
-        self.set_world(world.unwrap_or_default());
+        self.set_world(world.unwrap_or(World::default().holding(false)));
         let mut node: Option<Rc<Settings>> = None;
         for line in text.lines() {
             let header = line.strip_prefix('[').and_then(|l| l.strip_suffix(']'));
@@ -1726,7 +1748,31 @@ mod tests {
         // Without the first line it is a project from before there were sizes.
         let old = text.split_once('\n').unwrap().1;
         opened.read_text(old).unwrap();
-        assert_eq!(opened.world(), World::default());
+        assert_eq!(opened.world(), World::default().holding(false));
+    }
+
+    /// A thermal erosion has the same angle in a larger world, unless told otherwise.
+    #[test]
+    fn slopes_hold_when_the_world_grows() {
+        let document = Document::new();
+        document.add(library::find("Thermal").unwrap(), Point::ZERO);
+        let slope = || {
+            let job = document.job();
+            let thermal = |s: &&Step| specs()[s.spec].name == "Thermal";
+            let step = job.steps.iter().find(thermal).expect("just added");
+            let found = step.settings.iter().find(|s| s.0 == "Slope");
+            match found.unwrap().1 {
+                Setting::Number(v) => v,
+                _ => panic!("no number"),
+            }
+        };
+        let before = slope();
+        document.size.set(document.size.get() * 4.);
+        assert!((slope() - before * 4.).abs() < 1e-9);
+        document.hold_slopes(false);
+        assert_eq!(slope(), before);
+        document.hold_slopes(true);
+        assert_eq!(slope(), before);
     }
 
     /// Points on the way of a link go with both of its nodes, are saved, and leave with it.

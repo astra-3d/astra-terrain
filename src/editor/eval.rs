@@ -174,7 +174,7 @@ fn run(
         (step.spec, n).hash(&mut hasher);
         if spec.name.starts_with("Export") {
             // Files change with the size of the world, heights do not.
-            let World { size, height } = job.world;
+            let World { size, height, .. } = job.world;
             (size.to_bits(), height.to_bits()).hash(&mut hasher);
         }
         for (name, value) in &step.settings {

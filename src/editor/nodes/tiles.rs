@@ -349,10 +349,7 @@ mod tests {
     use super::super::Setting;
     use super::*;
 
-    const WORLD: World = World {
-        size: 2.,
-        height: 500.,
-    };
+    const WORLD: World = World::new(2., 500.);
     /// Writes three by three tiles of a hill into a folder of their own, and gives its path
     /// and the list.
     fn written(test: &str, changes: &[(&str, Setting)]) -> (PathBuf, String) {

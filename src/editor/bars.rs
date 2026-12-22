@@ -148,6 +148,7 @@ fn graph_menu(document: Document) -> Dropdown {
     let (undo, redo) = untrack(|| (document.can_undo(), document.can_redo()));
     let several = untrack(|| document.sheet_names()).len() > 1;
     let nothing = document.selection.get_untracked().is_empty();
+    let held = untrack(|| document.holds_slopes());
     Dropdown::new(vec![
         item("Undo", icons::UNDO, move |_| document.apply(Edit::Undo))
             .shortcut(keys("Z"))
@@ -168,6 +169,10 @@ fn graph_menu(document: Document) -> Dropdown {
         })
         .shortcut("F"),
         item("Compute again", icons::COMPUTE, move |_| again(document)),
+        item("Slopes keep their angle", icons::LOCK, move |_| {
+            document.hold_slopes(!held);
+        })
+        .selected(held),
         MenuEntry::separator(),
         item("New graph", icons::GRAPH, move |_| document.add_sheet()),
         item("Rename graph…", None, move |cx| rename(cx, document)),
@@ -225,8 +230,8 @@ fn export(cx: &mut EventCx<'_>, document: Document) {
 /// fields. `None` where there is no room for it.
 fn world_spots(r: Rect) -> Option<(f32, f32)> {
     match r.width() {
-        w if w >= ROOMY => Some((r.max.x - 590., 76.)),
-        w if w >= 880. => Some((r.max.x - 434., 66.)),
+        w if w >= ROOMY => Some((r.max.x - 620., 76.)),
+        w if w >= 880. => Some((r.max.x - 464., 66.)),
         _ => None,
     }
 }
@@ -287,7 +292,7 @@ pub fn toolbar(document: Document) -> Element {
                 }
                 let tall = world_field(r, true);
                 pen.icon(icons::HEIGHT, tall.x() - 14., y, 16., dim);
-                pen.separator(tall.max.x + 12., y, 24.);
+                pen.separator(tall.max.x + 42., y, 24.);
             }
             let (field, edge) = (pen.tones.recess, pen.styles.palette.field_border);
             pen.frame(Rect::from_xywh(x, y - 13., 180., 26.), 3., field, edge);
@@ -390,6 +395,39 @@ pub fn toolbar(document: Document) -> Element {
             |r| world_field(r, true),
             Tooltip::new("Metres between the heights 0 and 1").with(height),
         );
+    let hold = Press::new(
+        "Slopes keep their angle when the size changes",
+        Size::new(26., 24.),
+        |pen, state| {
+            let r = pen.rect();
+            let t = pen.tones;
+            let fill = match (state.on, state.hovered) {
+                (true, _) => Some(t.primary),
+                (_, true) => Some(t.hover),
+                _ => None,
+            };
+            if let Some(fill) = fill {
+                pen.fill(r, 3., fill);
+            }
+            let ink = if state.on { pen.bright() } else { pen.ink() };
+            pen.icon(icons::LOCK, r.center().x, r.center().y, 16., ink);
+        },
+        move |_| document.hold_slopes(!untrack(|| document.holds_slopes())),
+    )
+    .on(memo(move || document.holds_slopes()));
+    bar = bar.at(
+        |r| {
+            let tall = world_field(r, true);
+            let room = world_spots(r).is_some();
+            Rect::from_xywh(
+                tall.max.x + 6.,
+                tall.y(),
+                if room { 26. } else { 0. },
+                tall.height(),
+            )
+        },
+        hold.tip(),
+    );
     for (i, (name, _)) in RESOLUTIONS.into_iter().enumerate() {
         let press = Press::new(
             format!("Resolution {name}"),

@@ -10,13 +10,13 @@ pub struct World {
     pub size: f64,
     /// Metres between the heights 0 and 1.
     pub height: f64,
+    /// The height as a share of the size for which the limits on slopes were chosen. They
+    /// keep their angle when the world changes. `None` lets them follow the map instead.
+    pub slopes: Option<f64>,
 }
 impl Default for World {
     fn default() -> Self {
-        Self {
-            size: 4.,
-            height: 900.,
-        }
+        Self::new(4., 900.)
     }
 }
 /// What the fields in the toolbar allow.
@@ -24,6 +24,32 @@ pub const SIZES: RangeInclusive<f64> = 0.1..=64.;
 pub const HEIGHTS: RangeInclusive<f64> = 10.0..=9000.;
 
 impl World {
+    /// A world in which slopes keep their angle.
+    pub const fn new(size: f64, height: f64) -> Self {
+        Self {
+            size,
+            height,
+            slopes: Some(height / (size * 1000.)),
+        }
+    }
+    /// The same world, with slopes that keep the angle they have now, or that follow the map.
+    pub fn holding(self, on: bool) -> Self {
+        let slopes = on.then(|| self.height / self.metres());
+        Self { slopes, ..self }
+    }
+    /// The number a node computes with, for one that is set.
+    pub fn applied(self, node: &str, kind: Kind, name: &str, value: f64) -> f64 {
+        let Some(held) = self.slopes else {
+            return value;
+        };
+        let part = held / (self.height / self.metres());
+        match (node, name) {
+            // A cost for each slope, not a slope.
+            ("RoadNetwork", "Slope Avoidance") => value / part,
+            _ if quantity(node, kind, name) == Some(Quantity::Limit) => value * part,
+            _ => value,
+        }
+    }
     pub fn metres(self) -> f64 {
         self.size * 1000.
     }
@@ -36,11 +62,14 @@ impl World {
         self.metres() / (samples.max(2) - 1) as f64
     }
     pub fn to_text(self) -> String {
-        format!("world = {} {}\n", self.size, self.height)
+        let slopes = self.slopes.map_or(String::new(), |v| format!(" {v}"));
+        format!("world = {} {}{slopes}\n", self.size, self.height)
     }
     /// Reads what [`to_text`](Self::to_text) wrote. `None` for any other line.
     pub fn parse(line: &str) -> Option<Self> {
-        let (size, height) = line.strip_prefix("world = ")?.split_once(' ')?;
+        let mut words = line.strip_prefix("world = ")?.split_whitespace();
+        let (size, height) = (words.next()?, words.next()?);
+        let slopes = words.next().and_then(|v| v.parse().ok());
         let within = |text: &str, range: RangeInclusive<f64>| {
             let v: f64 = text.trim().parse().ok()?;
             v.is_finite().then(|| v.clamp(*range.start(), *range.end()))
@@ -48,6 +77,8 @@ impl World {
         Some(Self {
             size: within(size, SIZES)?,
             height: within(height, HEIGHTS)?,
+            // Projects from before slopes could be held do not say it.
+            slopes: slopes.filter(|v: &f64| v.is_finite() && *v > 0.),
         })
     }
     /// What black and white stand for in a picture of these heights, which is stretched to
@@ -62,8 +93,9 @@ impl World {
         Some(match quantity(node, kind, name)? {
             Quantity::Length => length(value * self.metres()),
             Quantity::Height => length(value * self.height),
-            Quantity::Slope => {
-                let angle = (value * f64::from(self.relief())).atan().to_degrees();
+            Quantity::Slope | Quantity::Limit => {
+                let applied = self.applied(node, kind, name, value);
+                let angle = (applied * self.height / self.metres()).atan().to_degrees();
                 format!("{angle:.0}°")
             }
             Quantity::Pattern => length(self.metres() / value.max(1e-6)),
@@ -75,8 +107,10 @@ impl World {
 enum Quantity {
     Length,
     Height,
-    /// Height per width of the map.
+    /// Height per width of the map, for a shape.
     Slope,
+    /// The same for a limit on slopes, which can hold its angle.
+    Limit,
     /// How often a pattern repeats across the map; shown as the size of one repeat.
     Pattern,
 }
@@ -112,11 +146,18 @@ fn quantity(node: &str, kind: Kind, name: &str) -> Option<Quantity> {
         | ("ExportWorld", "Detail Height")
         | ("RoadNetwork", "Bridge Clearance")
         | ("PathDig", "depth") => Quantity::Height,
+        ("Cone", "slope") | ("Slope", "talus_global") => Quantity::Slope,
         ("Thermal" | "ThermalScree" | "ValleyFill" | "ProjectTalus", "Slope")
-        | ("FillTalus" | "Cone", "slope")
+        | ("FillTalus", "slope")
+        | ("HydraulicParticle", "Bedrock Slope Limit")
+        | ("HydraulicProcedural", "Reference Talus")
+        | ("SnowSimulation", "Base Repose Slope")
+        | ("CoastalErosionProfile", "Shore Slope")
+        | ("SelectSoilFlow", "Ref. Talus")
+        | ("SelectRivers", "talus_ref")
         | ("PlaceSites" | "ScatterObjects", "Steepest Slope")
         | ("LayerWeights", "Rock Slope")
-        | ("ThermalFlatten" | "Slope", "talus_global") => Quantity::Slope,
+        | ("ThermalFlatten", "talus_global") => Quantity::Limit,
         _ => return None,
     })
 }
@@ -137,10 +178,7 @@ mod tests {
 
     #[test]
     fn settings_have_a_size_in_the_world() {
-        let world = World {
-            size: 8.,
-            height: 1600.,
-        };
+        let world = World::new(8., 1600.);
         let of = |node, kind, name, v| world.measure(node, kind, name, v);
         let is = |text: &str| Some(text.to_owned());
         assert_eq!(
@@ -163,6 +201,32 @@ mod tests {
             [0., 3.91, 80., 1234., 16_000.].map(length),
             ["0 m", "3.9 m", "80 m", "1.2 km", "16 km"]
         );
+    }
+
+    /// Held slopes keep their angle in a larger world, and others keep their number.
+    #[test]
+    fn slopes_hold_their_angle() {
+        let small = World::new(2., 800.);
+        let large = World { size: 16., ..small };
+        let angle = |w: World| w.measure("Thermal", Kind::Float, "Slope", 1.5);
+        let number = |w: World| w.applied("Thermal", Kind::Float, "Slope", 1.5);
+        assert_eq!(number(small), 1.5);
+        assert_eq!(angle(small), angle(large));
+        assert!((number(large) - 12.).abs() < 1e-9);
+        let loose = large.holding(false);
+        assert_eq!(number(loose), 1.5);
+        assert_ne!(angle(loose), angle(small));
+        // Holding them changes nothing by itself.
+        assert_eq!(number(loose.holding(true)), 1.5);
+        // A mountain is as high as it was told to be.
+        assert_eq!(large.applied("Cone", Kind::Float, "slope", 1.5), 1.5);
+        // Roads mind a grade that is an eighth as steep an eighth as much.
+        let mind = |w: World| w.applied("RoadNetwork", Kind::Float, "Slope Avoidance", 0.8);
+        assert!((mind(large) - 0.1).abs() < 1e-9);
+        for world in [small, large, loose] {
+            assert_eq!(World::parse(world.to_text().trim_end()), Some(world));
+        }
+        assert_eq!(World::parse("world = 4 900").unwrap().slopes, None);
     }
 
     #[test]
@@ -205,6 +269,16 @@ mod tests {
             ("RoadNetwork", "Shoulder Width"),
             ("RoadNetwork", "Longest Bridge"),
             ("RoadNetwork", "Bridge Clearance"),
+            ("RoadNetwork", "Slope Avoidance"),
+            ("ThermalScree", "Slope"),
+            ("ValleyFill", "Slope"),
+            ("ProjectTalus", "Slope"),
+            ("HydraulicParticle", "Bedrock Slope Limit"),
+            ("HydraulicProcedural", "Reference Talus"),
+            ("SnowSimulation", "Base Repose Slope"),
+            ("CoastalErosionProfile", "Shore Slope"),
+            ("SelectSoilFlow", "Ref. Talus"),
+            ("SelectRivers", "talus_ref"),
         ] {
             assert!(named(node, name), "{node}: {name}");
         }
@@ -212,10 +286,7 @@ mod tests {
 
     #[test]
     fn a_world_survives_as_text() {
-        let world = World {
-            size: 12.5,
-            height: 2100.,
-        };
+        let world = World::new(12.5, 2100.);
         assert_eq!(World::parse(world.to_text().trim_end()), Some(world));
         assert_eq!(World::parse("world = 1e9 NaN"), None);
         assert_eq!(World::parse("world = 1e9 1").unwrap().size, 64.);
