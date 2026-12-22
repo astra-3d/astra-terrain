@@ -1,7 +1,7 @@
 //! Astra Terrain: a node editor for landscapes in Astra's editor look, built from its public
 //! API. The design is specified in `docs/astra-terrain/`, and what the nodes are called and
-//! how they are set is modelled on Hesiod (see `docs/hesiod-gui-reference.md`). What they
-//! compute is Astra's own.
+//! how they are set is modelled on Hesiod (see `docs/hesiod-gui-reference.md` in the Astra
+//! repository). What they compute is Astra Terrain's own.
 mod bars;
 mod browser;
 mod defaults;

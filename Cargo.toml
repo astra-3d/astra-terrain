@@ -1,0 +1,21 @@
+[package]
+name = "astra-terrain"
+description = "A node-based terrain editor for large game worlds."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/astra-3d/astra-terrain"
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+# Follows the main branch; Cargo.lock holds the exact commit. `cargo update -p astra` moves it.
+astra = { git = "https://github.com/astra-3d/astra", features = ["full"] }
+bytemuck = "1.25.2"
+png = "0.18.1"

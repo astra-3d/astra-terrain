@@ -2,7 +2,6 @@
 //! drawn on the GPU.
 use super::document::{BUILT, Document};
 use super::field::{Field, Line, Picture, Points, Value, parallel};
-use crate::relief::gpu::{Attachments, DEPTH, SAMPLES};
 use astra::reactive::{Signal, signal};
 use astra::render::{
     GpuFrame,
@@ -519,6 +518,44 @@ const BRIDGE_CORNERS: u32 = 6 * 6 * 6;
 const HOUSE_CORNERS: u32 = 36 + 18;
 /// Both ends of a deck or a ridge, and the middle of its side.
 type Plan = [[f32; 3]; 3];
+
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+const SAMPLES: u32 = 4;
+
+/// What the picture is drawn into before its edges are smoothed.
+struct Attachments {
+    size: (u32, u32),
+    depth: wgpu::TextureView,
+    color: wgpu::TextureView,
+}
+impl Attachments {
+    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let attachment = |format| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Terrain MSAA attachment"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: SAMPLES,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&Default::default())
+        };
+        Self {
+            size: (width, height),
+            depth: attachment(DEPTH),
+            color: attachment(GpuFrame::FORMAT),
+        }
+    }
+}
 
 /// The points and paths as instances of a line.
 struct Marks {
